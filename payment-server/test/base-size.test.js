@@ -13,8 +13,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { TEHRAN_PACKAGING_FEE_TOMAN, withBaseSize, sizeLine, priceCart, validateCheckoutBody } from '../src/pricing.js';
+import { withBaseSize, sizeLine, priceCart, validateCheckoutBody } from '../src/pricing.js';
 import { tomanToGatewayAmount } from '../src/config.js';
+
+// The packaging amounts come from shop_settings (the admin «تنظیمات» tab,
+// both 0 at launch); these tests price with a set amount so the fee line
+// and its place in the total stay checked.
+const FEES = { tehran: 150000, other: 250000 };
+const TEHRAN_PACKAGING_FEE_TOMAN = FEES.tehran;
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const appJs = read('../../app.js');
@@ -91,7 +97,7 @@ const customer = { name: 'سارا', phone: '+989121234567', city: 'تهران',
 function payServer(items, products = [mahtab]) {
   const v = validateCheckoutBody({ customer, items, total: 1 });
   assert.equal(v.error, undefined);
-  return priceCart({ items: v.value.items, products, discountCode: null, city: 'تهران' });
+  return priceCart({ packagingFees: FEES, items: v.value.items, products, discountCode: null, city: 'تهران' });
 }
 
 for (const [height, toman] of [[40, 3500000], [50, 4000000]]) {

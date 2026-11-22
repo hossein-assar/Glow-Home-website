@@ -140,6 +140,11 @@ function catalogEnv(tries, { tryMs = [10000, 5000] } = {}) {
         const c = { select: () => c, abortSignal: () => Promise.resolve({ data: [], error: null }) };
         return c;
       }
+      // …nor does the packaging-fee read (shop_settings)
+      if (table === 'shop_settings') {
+        const c = { select: () => c, eq: () => c, abortSignal: () => Promise.resolve({ data: [{ packaging_fee_tehran: 0, packaging_fee_other: 0 }], error: null }) };
+        return c;
+      }
       const q = {
         select: () => q,
         order: () => q,
@@ -159,8 +164,9 @@ function catalogEnv(tries, { tryMs = [10000, 5000] } = {}) {
   const env = { PRODUCTS: 'data.js catalog', ITEMS: [] };
   const api = new Function(
     'state', 'render', 'getSupabaseClient', 'env',
-    `let PRODUCTS = env.PRODUCTS, PRICE, PROVISIONAL, OUT_OF_STOCK, ITEMS = [], CAMPAIGNS = [];
+    `let PRODUCTS = env.PRODUCTS, PRICE, PROVISIONAL, OUT_OF_STOCK, ITEMS = [], CAMPAIGNS = [], PACKAGING_FEES = { tehran: 0, other: 0 };
      const campaignIsActive = () => true;
+     const packagingFeesFrom = (r) => (r ? { tehran: r.packaging_fee_tehran, other: r.packaging_fee_other } : null);
      const HEIGHT_UNKNOWN = -1, saveStore = () => {}, hasShadeTypes = () => false, cartLineData = () => null, parseCartKey = (k) => ({ id: k });
      const byId = (id) => ITEMS.find((p) => p.id === id);
      function buildItems() { ITEMS = PRODUCTS.map((p) => ({ ...p })); env.ITEMS = ITEMS; }

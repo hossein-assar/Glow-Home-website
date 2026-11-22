@@ -14,12 +14,19 @@ import { readFileSync } from 'node:fs';
 
 import {
   priceCart, validateCheckoutBody, campaignIsActive, campaignCovers, bestCampaignFor, discountedPrice, applyCampaign,
-  DISCOUNT_MAX_PERCENT, TEHRAN_PACKAGING_FEE_TOMAN, PACKAGING_FEE_TOMAN,
+  DISCOUNT_MAX_PERCENT, 
 } from '../src/pricing.js';
 import { createApp, PRICE_CHANGED_ERROR } from '../src/app.js';
 import { tomanToGatewayAmount } from '../src/config.js';
 import { paidOrderHtml } from '../src/email.js';
 import { isMissingTable, isMissingColumn } from '../src/db.js';
+
+// The packaging amounts come from shop_settings (the admin «تنظیمات» tab,
+// both 0 at launch); these tests price with a set amount so the fee line
+// and its place in the total stay checked.
+const FEES = { tehran: 150000, other: 250000 };
+const TEHRAN_PACKAGING_FEE_TOMAN = FEES.tehran;
+const PACKAGING_FEE_TOMAN = FEES.other;
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const appJs = read('../../app.js');
@@ -69,7 +76,7 @@ const unpriced = { id: 'u1', slug: 'new-lamp', name_fa: 'آباژور تازه',
 const PRODUCTS = [gisoo, mahtab, lale, unpriced];
 
 const price = (items, campaigns, { now = NOW, city = 'تهران', products = PRODUCTS } = {}) =>
-  priceCart({ items: items.map(([cartKey, qty = 1]) => ({ cartKey, qty })), products, campaigns, now, city, discountCode: null });
+  priceCart({ packagingFees: FEES, items: items.map(([cartKey, qty = 1]) => ({ cartKey, qty })), products, campaigns, now, city, discountCode: null });
 
 // ---- the shared rule -------------------------------------------------------------
 
@@ -209,6 +216,7 @@ beforeEach(async () => {
   const db = {
     async fetchProductsBySlugs(slugs) { return PRODUCTS.filter((p) => slugs.includes(p.slug)); },
     async fetchActiveCampaigns() { return campaignsInDb; },
+    async fetchPackagingFees() { return FEES; },
     async nextOrderCode() { return 'GH-' + (2000 + orders.length); },
     async createOrder(o, items) { orders.push({ ...o, items }); return { id: 'o' + orders.length, code: o.code }; },
     async setAuthority() {},
@@ -339,7 +347,7 @@ function storefront({ campaigns = [], cart = {}, route = 'product', param = 'gis
     grab(appJs, /\/\/ ---- City fees \(shared rule\) -+\n[\s\S]*?\/\/ ---- end of city fees -+\n/).replace(/^(const|function) (normalizePersianText)/m, '$1 _unused_$2'),
     block(appJs),
     grab(appJs, /const SHADE_TYPES = [^\n]*\n/),
-    'let OUT = new Set(OUT_OF_STOCK); let ITEMS = []; let CAMPAIGNS = [];',
+    `let OUT = new Set(OUT_OF_STOCK); let ITEMS = []; let CAMPAIGNS = []; let PACKAGING_FEES = ${JSON.stringify(FEES)};`,
     'const byId = (id) => ITEMS.find((p) => p.id === id);',
     'const proxiedPhotoUrl = (u) => u; const icon = (n) => ""; const gallery = () => ""; const saveStore = () => {};',
     'const fieldHtml = () => ""; const isOnlinePayment = () => true; const payByContactHtml = () => ""; const payByContactBarHtml = () => ""; const snappPayBannerHtml = () => "";',
@@ -347,7 +355,7 @@ function storefront({ campaigns = [], cart = {}, route = 'product', param = 'gis
     ...appFns.filter((n) => !['toLatinDigits', 'normalizePersianText', 'isTehranCity', 'cityFees', 'campaignIsActive', 'campaignCovers', 'bestCampaignFor', 'discountedPrice', 'applyCampaign'].includes(n)).map((n) => fnIn(appJs, n)),
     fnIn(appJs, 'toLatinDigits'),
     fnIn(appJs, 'normalizePersianText'),
-    'return { setCampaigns: (c) => { CAMPAIGNS = c; }, applyCatalog, byId, cartLineData, totals, card, screenProduct, screenCart, screenCheckout };',
+    'return { setCampaigns: (c) => { CAMPAIGNS = c; }, setPackagingFees: (f) => { PACKAGING_FEES = f; }, applyCatalog, byId, cartLineData, totals, card, screenProduct, screenCart, screenCheckout };',
   ].join('\n');
   const api = new Function('state', 'console', '$', '$$', code)(state, { warn() {} }, () => null, () => []);
   api.setCampaigns(campaigns);
@@ -355,6 +363,23 @@ function storefront({ campaigns = [], cart = {}, route = 'product', param = 'gis
   return { ...api, state };
 }
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+
+test('storefront with both packaging amounts 0 (the launch setting): no «هزینه بسته‌بندی» row in the cart or checkout, in any city', () => {
+  for (const city of ['تهران', 'کرج']) {
+    const sf = storefront({ cart: { 'gisoo::h140::sembroidered': 1, mahtab: 2 }, route: 'cart', form: { city } });
+    sf.setPackagingFees({ tehran: 0, other: 0 });
+    const t = sf.totals();
+    assert.deepEqual(t.fees, [], city);
+    assert.equal(t.total, 15450000 + 2 * 3500000, city);
+    for (const html of [sf.screenCart(), sf.screenCheckout()]) {
+      assert.doesNotMatch(html, /هزینه بسته‌بندی/, city);
+      assert.match(html, /<div data-sum="fees"><\/div>/, city);
+    }
+    // and with an amount set, the same screens show it
+    sf.setPackagingFees({ tehran: 150000, other: 250000 });
+    assert.match(sf.screenCheckout(), new RegExp(`<span>هزینه بسته‌بندی</span><span>${city === 'تهران' ? '۱۵۰٬۰۰۰' : '۲۵۰٬۰۰۰'} تومان</span>`), city);
+  }
+});
 
 test('storefront: with no campaign every price and screen is exactly as before (no badge, no struck price)', () => {
   const sf = storefront({ cart: { 'gisoo::h140::sembroidered': 1, mahtab: 2 } });

@@ -169,30 +169,58 @@ decisions from code alone — read this before making structural changes.
   charged amount) into `shipping_cost`, so it isn't lost from the database,
   and the admin panel still surfaces it per-order and in the sales-summary
   COD note (see below).
-- **Packaging fee** («هزینه بسته‌بندی»): on every order, charged on the
-  site — **150,000 تومان in Tehran** (`TEHRAN_PACKAGING_FEE_TOMAN`),
-  **250,000 تومان everywhere else** (`PACKAGING_FEE_TOMAN`). One shared block
-  (`cityFees()`, `isTehranCity()`, the constants) is copied identically in
-  `app.js`, `api/orders.js` and `payment-server/src/pricing.js`;
-  `city-fees.test.js` fails if the copies differ, and checks each amount
-  appears only in its constant. Tehran is every spelling `isTehranCity()`
-  accepts (ي/ك, extra spaces, half-spaces, «Tehran», «شهر تهران», «تهران -
-  ونک», …); an empty city has no fee and the payment server refuses it
-  («شهر را وارد کنید.»). The fee is its own summary row in the cart and
-  checkout, follows the typed city live (the summary updates in place),
-  is added after any discount (never discounted), is part of the total and
-  of the ZarinPal amount (×10 in Rial), and is stored as its own
-  `order_items` row (`product_id` null) — so the admin card, the printed
-  order and the paid-order email show it like any line, and the sales
-  best-sellers skip it. The payment server takes it from the city alone; a
-  fee sent by the browser is never read. The free-shipping threshold
-  (`FREE_SHIP_OVER`) never waives it, in Tehran or elsewhere — and it can't
-  waive the courier either, since both couriers are pay-at-door. The
-  courier itself (پیک / تیپاکس) stays paid at the door, never on the site.
-  `TIPAX_EXTRA_FEE_TOMAN` (outside Tehran only) is prepared but 0. Orders
-  placed before the Tehran fee keep their stored lines and totals (no fee
-  row). Tests: `city-fees.test.js`, `checkout-city.test.js`,
-  `tehran-fee.test.js`.
+- **Packaging fee** («هزینه بسته‌بندی») — an admin setting («تنظیمات» tab).
+  Two amounts in Toman in the single row of table `shop_settings`
+  (`supabase/migration-shop-settings.sql`, also in `schema.sql`):
+  `packaging_fee_tehran` and `packaging_fee_other`, whole numbers 0 to
+  1,000,000 (DB checks), **both 0 since this shipped (no fee)**. **0 means no
+  fee at all**: no «هزینه بسته‌بندی» row in the cart, checkout, order lines,
+  admin card, print or email; the total is the products only (ZarinPal still
+  gets total × 10). RLS: anyone reads the row; only admins
+  (`profiles.is_admin`, same check as products) update it; no insert/delete
+  policy and those privileges are revoked, so the row always exists;
+  `updated_at` is set by a trigger.
+  - **Admin «تنظیمات»**: «هزینه بسته‌بندی — تهران» / «— سایر شهرها» with the
+    price fields' thousands separators (`formatPrice`/`reformatPriceInput`,
+    own `.fee-input` handler so a minus or letters are reported, not
+    silently dropped), Persian errors for empty / not a whole number /
+    negative / over 1,000,000 (`packagingFeesForm`), «ذخیره», a success
+    message and «آخرین تغییر» (Tehran time). A refused update (no row back)
+    is shown as an error, never "saved".
+  - **The rule** — one shared block (`cityFees(city, { tehran, other })`,
+    `isTehranCity()`, `packagingFeesFrom(row)`, `PACKAGING_FEE_MAX_TOMAN`)
+    copied identically in `app.js`, `api/orders.js` (retired, copy only) and
+    `payment-server/src/pricing.js`; `city-fees.test.js` fails if the copies
+    differ and if any amount is typed in the code. Tehran's amount for every
+    spelling `isTehranCity()` accepts (ي/ك, spaces, half-spaces, «Tehran»,
+    «شهر تهران», «تهران - ونک», …), the other amount elsewhere; an empty city
+    has no fee (the payment server refuses it). Above 0 the fee is its own
+    summary row, follows the typed city live, is added after every discount
+    (never discounted), never waived by `FREE_SHIP_OVER`, and stored as its
+    own `order_items` row (`product_id` null). `cityFees` throws without
+    valid amounts — never a default fee. `TIPAX_EXTRA_FEE_TOMAN` (outside
+    Tehran only) is prepared but 0.
+  - **Payment server = authority**: `db.fetchPackagingFees()` reads the row
+    on every checkout (service-role key, step `fetch_fees`, one retry like
+    the other reads). Missing table (SQL not run) = both 0; any other read
+    error, **no row**, or an invalid amount → the checkout fails (502,
+    generic message, no order). A fee sent by the browser is never read.
+  - **Storefront** reads the row only to show it (`PACKAGING_FEES`, 0 until
+    read; with the catalog and again in `refreshPrices()` after a 409).
+    Missing table = 0; any other failure keeps the amounts it had. A
+    different total is caught by the existing `expected_total` 409
+    («مبلغ سفارش تغییر کرده است…»), which reloads prices and fees.
+  - **Old orders** keep their stored lines: orders placed with 150,000
+    (Tehran) / 250,000 (elsewhere) still show and print that row; nothing in
+    the order tables is rewritten. The admin and email only show stored
+    lines, they never work a fee out.
+  - **Deploy order** for changes here: SQL in Supabase → push (Vercel) → VPS
+    `git pull` + restart immediately (the VPS can only update after the
+    push). Between push and VPS update the site and the server may disagree
+    about the fee; the 409 refuses the payment with the server's total —
+    never a wrong charge.
+  - Tests: `packaging-settings.test.js`, `city-fees.test.js`,
+    `checkout-city.test.js`, `tehran-fee.test.js`.
 - **Discount campaigns («تخفیف‌ها» admin tab)**: Sahar runs occasion
   discounts (یلدا, نوروز…) with no code change. Table `discount_campaigns`
   (`supabase/migration-discount-campaigns.sql`): name (shown to customers),
@@ -335,8 +363,9 @@ decisions from code alone — read this before making structural changes.
   Courier fees (پس‌کرایه, paid to the courier at the door) appear nowhere in
   the orders tab: an order card shows only «روش ارسال: پیک تهران / تیپاکس»,
   and the summary note only says revenue excludes them. The packaging fee
-  (Tehran 150,000, elsewhere 250,000) is different — charged on the site,
-  its own order line (`product_id` null), part of `total`.
+  (set in «تنظیمات», 0 = none) is different — when an order has one it was
+  charged on the site, is its own order line (`product_id` null), part of
+  `total` (older orders show their stored 150,000 / 250,000 row).
 - **Printable order** («چاپ سفارش» on each order card): `printOrder()` opens
   a new window (not a hidden iframe — Safari prints the parent page instead)
   and writes `orderPrintHtml(order, items, location.origin)` into it, built

@@ -109,6 +109,30 @@ create table if not exists discount_campaigns (
   constraint discount_campaigns_dates_check check (starts_at is null or ends_at is null or ends_at > starts_at)
 );
 
+-- Shop settings («تنظیمات» in the admin) — migration-shop-settings.sql.
+-- One row only: the packaging amounts in Toman (0 = no fee). The payment
+-- server reads it on every checkout; orders keep their own fee lines.
+create table if not exists shop_settings (
+  id boolean primary key default true constraint shop_settings_single_row_check check (id),
+  packaging_fee_tehran bigint not null default 0 constraint shop_settings_packaging_fee_tehran_check check (packaging_fee_tehran between 0 and 1000000),
+  packaging_fee_other bigint not null default 0 constraint shop_settings_packaging_fee_other_check check (packaging_fee_other between 0 and 1000000),
+  updated_at timestamptz not null default now()
+);
+insert into shop_settings (id, packaging_fee_tehran, packaging_fee_other) values (true, 0, 0) on conflict (id) do nothing;
+
+create or replace function shop_settings_touch()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists shop_settings_touch on shop_settings;
+create trigger shop_settings_touch before update on shop_settings
+  for each row execute function shop_settings_touch();
+
 -- ---------------------------------------------------------------------------
 -- Row Level Security
 -- ---------------------------------------------------------------------------
@@ -153,6 +177,15 @@ create policy "discount_campaigns: admin update" on discount_campaigns for updat
   with check (exists (select 1 from profiles where id = auth.uid() and is_admin));
 create policy "discount_campaigns: admin delete" on discount_campaigns for delete
   using (exists (select 1 from profiles where id = auth.uid() and is_admin));
+
+-- Shop settings: anyone may read (the fee is shown to every customer); only
+-- admins may update; nobody may insert or delete from the browser.
+alter table shop_settings enable row level security;
+create policy "shop_settings: public read" on shop_settings for select using (true);
+create policy "shop_settings: admin update" on shop_settings for update
+  using (exists (select 1 from profiles where id = auth.uid() and is_admin))
+  with check (exists (select 1 from profiles where id = auth.uid() and is_admin));
+revoke insert, delete, truncate on shop_settings from anon, authenticated;
 
 -- Orders: a signed-in user can see their own orders; admins can see all.
 -- Order CREATION happens through the /api/orders serverless function using

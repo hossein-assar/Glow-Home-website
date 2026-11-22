@@ -52,15 +52,19 @@ function normalizePersianText(s) {
 // ---- City fees (shared rule) -------------------------------------------------
 // ⚠ This block is identical in app.js, api/orders.js and
 // payment-server/src/pricing.js (`npm test` in payment-server/ checks it).
-// Amounts in Toman. Every order carries the packaging fee, on the bill:
-// TEHRAN_PACKAGING_FEE_TOMAN in Tehran, PACKAGING_FEE_TOMAN everywhere else
-// (the free-shipping threshold never waives either); delivery itself stays
-// pay-at-door. Each fee is stored as its own order line (order_items, no
-// product). Outside Tehran the courier is always Tipax, so
+// Amounts in Toman. The two packaging amounts are set by the shop in the
+// admin «تنظیمات» tab (table shop_settings: packaging_fee_tehran,
+// packaging_fee_other) and passed in as { tehran, other } — no amount is
+// written in the code. Tehran's amount applies in Tehran, the other one
+// everywhere else, decided from the city alone. A fee of 0 adds no line
+// (no fee at all). Above 0 it is on the bill: the free-shipping threshold
+// never waives it, and it is added after every discount and never
+// discounted; delivery itself stays pay-at-door. Each fee is stored as its
+// own order line (order_items, no product), so an order keeps the fee it
+// was placed with. Outside Tehran the courier is always Tipax, so
 // TIPAX_EXTRA_FEE_TOMAN applies to the same orders — it is OFF (0) until
-// confirmed; a fee of 0 adds no line.
-const PACKAGING_FEE_TOMAN = 250000;
-const TEHRAN_PACKAGING_FEE_TOMAN = 150000;
+// confirmed.
+const PACKAGING_FEE_MAX_TOMAN = 1000000;
 const TIPAX_EXTRA_FEE_TOMAN = 0;
 const PACKAGING_FEE_LABEL = 'هزینه بسته‌بندی';
 const TIPAX_EXTRA_FEE_LABEL = 'هزینه اضافه تیپاکس';
@@ -74,14 +78,35 @@ function isTehranCity(rawCity) {
   return TEHRAN_NAMES.includes(city.split(/\s*[-–—,،(/]\s*/)[0].trim());
 }
 
+/** One packaging amount: a whole number of Toman from 0 to
+ * PACKAGING_FEE_MAX_TOMAN (a bigint column may arrive as a digit string),
+ * else null. */
+function packagingFeeAmount(v) {
+  const n = typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v.trim()) : v;
+  return Number.isSafeInteger(n) && n >= 0 && n <= PACKAGING_FEE_MAX_TOMAN ? n : null;
+}
+
+/** A shop_settings row → { tehran, other }, or null when either amount is
+ * missing or not valid (never a guessed amount). */
+function packagingFeesFrom(row) {
+  if (!row || typeof row !== 'object') return null;
+  const tehran = packagingFeeAmount(row.packaging_fee_tehran);
+  const other = packagingFeeAmount(row.packaging_fee_other);
+  return tehran == null || other == null ? null : { tehran, other };
+}
+
 /** The fees a city adds to the bill, as [{ label, amount }]: the packaging
- * fee (Tehran's or everywhere else's) and, outside Tehran, the Tipax extra.
- * None for an empty city (both servers reject an empty city). */
-function cityFees(rawCity) {
+ * fee (packagingFees.tehran in Tehran, packagingFees.other everywhere else)
+ * when above 0 and, outside Tehran, the Tipax extra. None for an empty city
+ * (the payment server rejects an empty city). Throws without valid amounts. */
+function cityFees(rawCity, packagingFees) {
+  const tehranFee = packagingFeeAmount(packagingFees && packagingFees.tehran);
+  const otherFee = packagingFeeAmount(packagingFees && packagingFees.other);
+  if (tehranFee == null || otherFee == null) throw new Error('cityFees: packaging fees { tehran, other } are required');
   if (!normalizePersianText(rawCity)) return [];
   const tehran = isTehranCity(rawCity);
   const fees = [];
-  const packaging = tehran ? TEHRAN_PACKAGING_FEE_TOMAN : PACKAGING_FEE_TOMAN;
+  const packaging = tehran ? tehranFee : otherFee;
   if (packaging > 0) fees.push({ label: PACKAGING_FEE_LABEL, amount: packaging });
   if (!tehran && TIPAX_EXTRA_FEE_TOMAN > 0) fees.push({ label: TIPAX_EXTRA_FEE_LABEL, amount: TIPAX_EXTRA_FEE_TOMAN });
   return fees;
@@ -258,6 +283,8 @@ module.exports.shadeTypesOf = shadeTypesOf;
 module.exports.withBaseSize = withBaseSize;
 module.exports.sizeLine = sizeLine;
 module.exports.cityFees = cityFees;
+module.exports.packagingFeesFrom = packagingFeesFrom;
+module.exports.PACKAGING_FEE_MAX_TOMAN = PACKAGING_FEE_MAX_TOMAN;
 module.exports.shippingMethodForCity = shippingMethodForCity;
 module.exports.campaignIsActive = campaignIsActive;
 module.exports.campaignCovers = campaignCovers;

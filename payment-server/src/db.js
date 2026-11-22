@@ -4,6 +4,7 @@
 // never sends them to the client.
 
 import { createClient } from '@supabase/supabase-js';
+import { packagingFeesFrom } from './pricing.js';
 
 function check(error, what) {
   if (error) throw new Error(`${what}: ${error.message || error.code || 'unknown error'}`);
@@ -136,6 +137,30 @@ export function createDb({
         if (error && isMissingTable(error)) return [];
         check(error, 'fetch campaigns');
         return data || [];
+      });
+    },
+
+    /**
+     * The two packaging amounts ({ tehran, other }, Toman) from the single
+     * shop_settings row, read on every checkout (the admin «تنظیمات» tab
+     * changes them). Before supabase/migration-shop-settings.sql has run
+     * there is no table: that is "no packaging fee" (both 0). Any other
+     * failure — a read error, no row, an amount that is not a whole number
+     * from 0 to 1,000,000 — throws, like a products read: never a guessed fee.
+     */
+    async fetchPackagingFees() {
+      return retry(async (signal) => {
+        const { data, error } = await sb
+          .from('shop_settings')
+          .select('packaging_fee_tehran, packaging_fee_other')
+          .eq('id', true)
+          .abortSignal(signal);
+        if (error && isMissingTable(error)) return { tehran: 0, other: 0 };
+        check(error, 'fetch packaging fees');
+        if (!Array.isArray(data) || data.length !== 1) throw new Error('fetch packaging fees: no shop_settings row');
+        const fees = packagingFeesFrom(data[0]);
+        if (!fees) throw new Error('fetch packaging fees: invalid amount in shop_settings');
+        return fees;
       });
     },
 

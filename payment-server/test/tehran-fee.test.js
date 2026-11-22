@@ -1,4 +1,5 @@
-// The Tehran packaging fee (150,000 Toman) end to end after checkout: the
+// A Tehran order placed with a packaging fee (here 150,000 Toman, as when
+// the fee was set) end to end after checkout: the
 // order line the payment server stores is shown like any other fee line in
 // the admin order card, the printed order and the paid-order email; the
 // sales best-sellers never count it as a product; and orders saved before
@@ -7,8 +8,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { priceCart, TEHRAN_PACKAGING_FEE_TOMAN, PACKAGING_FEE_TOMAN } from '../src/pricing.js';
+import { priceCart } from '../src/pricing.js';
 import { paidOrderHtml } from '../src/email.js';
+
+// The packaging amounts come from shop_settings (the admin «تنظیمات» tab,
+// both 0 at launch); these tests price with a set amount so the fee line
+// and its place in the total stay checked.
+const FEES = { tehran: 150000, other: 250000 };
+const TEHRAN_PACKAGING_FEE_TOMAN = FEES.tehran;
+const PACKAGING_FEE_TOMAN = FEES.other;
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const adminJs = read('../../admin/admin.js');
@@ -36,7 +44,7 @@ const { money } = admin;
 const lale = { id: 'p-lale', slug: 'lale', name_fa: 'لاله', price: 6500000, height_cm: 40, variants: [], colors: [], in_stock: true };
 
 // A paid Tehran order exactly as the payment server stores it.
-const priced = priceCart({ items: [{ cartKey: 'lale', qty: 2 }], products: [lale], discountCode: null, city: 'تهران' });
+const priced = priceCart({ packagingFees: FEES, items: [{ cartKey: 'lale', qty: 2 }], products: [lale], discountCode: null, city: 'تهران' });
 const ITEMS = priced.orderItems;
 const ORDER = {
   id: 'o-t', code: 'GH-1030', created_at: '2026-11-06T09:30:00Z', paid_at: '2026-11-06T09:32:00Z',
@@ -71,7 +79,7 @@ test('printed order: the Tehran fee row in the totals, like the fee outside Tehr
   // the fee is in the totals block, not a numbered product row
   assert.equal((html.match(/<tr><td class="n">/g) || []).length, 1, 'one product row');
   // same shape as a Karaj order's fee row, only the amount differs
-  const karaj = priceCart({ items: [{ cartKey: 'lale', qty: 2 }], products: [lale], discountCode: null, city: 'کرج' });
+  const karaj = priceCart({ packagingFees: FEES, items: [{ cartKey: 'lale', qty: 2 }], products: [lale], discountCode: null, city: 'کرج' });
   const karajHtml = admin.orderPrintHtml({ ...ORDER, city: 'کرج', shipping_method: 'tipax', total: karaj.total }, karaj.orderItems);
   assert.ok(karajHtml.includes(`<div><span>هزینه بسته‌بندی</span><span>${money(PACKAGING_FEE_TOMAN)}</span></div>`));
 });

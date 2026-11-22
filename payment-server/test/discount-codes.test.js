@@ -8,7 +8,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { DISCOUNT_CODES, TEHRAN_PACKAGING_FEE_TOMAN, priceCart } from '../src/pricing.js';
+import { DISCOUNT_CODES,  priceCart } from '../src/pricing.js';
+
+// The packaging amounts come from shop_settings (the admin «تنظیمات» tab,
+// both 0 at launch); these tests price with a set amount so the fee line
+// and its place in the total stay checked.
+const FEES = { tehran: 150000, other: 250000 };
+const TEHRAN_PACKAGING_FEE_TOMAN = FEES.tehran;
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const CODES = ['GLOW10', 'HANDMADE15', 'glow10', 'NOPE', 'constructor', '__proto__', 'toString', ''];
@@ -23,10 +29,10 @@ test('no discount codes are defined anywhere', () => {
 });
 
 test('payment-server: with no codes defined, any code is rejected and the total is unchanged', () => {
-  const plain = priceCart({ items: [{ cartKey: 'lamp-a', qty: 2 }], products: [product], discountCode: null, city: 'تهران' });
+  const plain = priceCart({ packagingFees: FEES, items: [{ cartKey: 'lamp-a', qty: 2 }], products: [product], discountCode: null, city: 'تهران' });
   assert.equal(plain.total, 2000000 + TEHRAN_PACKAGING_FEE_TOMAN);
   for (const code of CODES) {
-    const r = priceCart({ items: [{ cartKey: 'lamp-a', qty: 2 }], products: [product], discountCode: code, city: 'تهران' });
+    const r = priceCart({ packagingFees: FEES, items: [{ cartKey: 'lamp-a', qty: 2 }], products: [product], discountCode: code, city: 'تهران' });
     assert.equal(r.discount, 0, code);
     assert.equal(r.discountCode, null, code);
     assert.equal(r.total, plain.total, code);

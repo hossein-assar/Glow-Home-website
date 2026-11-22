@@ -21,8 +21,10 @@ const handlerSrc = grab(appJs, /document\.addEventListener\('input', \(e\) => \{
 const HINT_PEYK = 'هزینه‌ی پیک تهران جداگانه هنگام تحویل پرداخت می‌شود.';
 const HINT_TIPAX = 'هزینه‌ی تیپاکس جداگانه هنگام تحویل پرداخت می‌شود.';
 
-/** The checkout as it stands after choosing «شهرستان»: city empty, error shown. */
-function checkout() {
+/** The checkout as it stands after choosing «شهرستان»: city empty, error shown.
+ * `fees`: the packaging amounts the storefront read from shop_settings
+ * (a set amount by default, so the fee row is checked). */
+function checkout(fees = { tehran: 150000, other: 250000 }) {
   const state = {
     route: 'checkout',
     cart: { 'gisoo::h140::sembroidered': 1 },
@@ -53,7 +55,7 @@ function checkout() {
     'return { totals };',
   ].join('\n');
   const api = new Function(
-    'state', 'document', '$$', 'render', 'cartLineData', 'DISCOUNT_CODES', 'FREE_SHIP_OVER', 'FA', 'esc',
+    'state', 'document', '$$', 'render', 'cartLineData', 'DISCOUNT_CODES', 'FREE_SHIP_OVER', 'FA', 'esc', 'PACKAGING_FEES',
     code
   )(
     state,
@@ -64,7 +66,8 @@ function checkout() {
     {},
     3000000,
     (s) => String(s).replace(/[0-9]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]),
-    (s) => String(s)
+    (s) => String(s),
+    fees
   );
   const type = (value) => {
     cityInput.value = value;
@@ -170,4 +173,33 @@ test('«پرداخت آنلاین»: state.ship follows the typed city — kept 
   assert.match(fnSrc('placeOrder'), /if \(state\.placingOrder\) return;\n  syncForm\(\);/);
   assert.match(fnSrc('syncForm'), /if \(cityChoiceEl\) state\.form\.cityChoice = cityChoiceEl\.value;\n    syncShippingToCity\(\);/);
   // (the servers derive the courier from the city anyway: shippingMethodForCity)
+});
+
+// ---- the amounts from shop_settings ------------------------------------------------
+
+test('both packaging amounts 0 (the launch setting): no «هزینه بسته‌بندی» row in any city, total = products only', () => {
+  const c = checkout({ tehran: 0, other: 0 });
+  for (const city of ['تهران', 'مشهد', 'Tehran', 'كرج']) {
+    c.type(city);
+    assert.equal(c.page.fees[0].innerHTML, '', city);
+    assert.deepEqual(c.page.total.map((n) => n.textContent), ['۱۵٬۴۵۰٬۰۰۰ تومان', '۱۵٬۴۵۰٬۰۰۰ تومان'], city);
+    assert.deepEqual(c.api.totals().fees, [], city);
+    assert.equal(c.api.totals().total, 15450000, city);
+  }
+  assert.equal(c.renders(), 0);
+});
+
+test('a custom amount per city: Tehran 80,000, elsewhere 0 → a row in Tehran only', () => {
+  const c = checkout({ tehran: 80000, other: 0 });
+  c.type('تهران');
+  assert.equal(c.text(c.page.fees[0].innerHTML), 'هزینه بسته‌بندی ۸۰٬۰۰۰ تومان');
+  assert.equal(c.page.total[0].textContent, '۱۵٬۵۳۰٬۰۰۰ تومان');
+  c.type('اصفهان');
+  assert.equal(c.page.fees[0].innerHTML, '');
+  assert.equal(c.page.total[0].textContent, '۱۵٬۴۵۰٬۰۰۰ تومان');
+  const d = checkout({ tehran: 0, other: 320000 });
+  d.type('شیراز');
+  assert.equal(d.text(d.page.fees[0].innerHTML), 'هزینه بسته‌بندی ۳۲۰٬۰۰۰ تومان');
+  d.type('شهر تهران');
+  assert.equal(d.page.fees[0].innerHTML, '');
 });

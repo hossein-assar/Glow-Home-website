@@ -1,7 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { LIMITS, TEHRAN_PACKAGING_FEE_TOMAN, priceCart, validateCheckoutBody } from '../src/pricing.js';
+import { LIMITS,  priceCart, validateCheckoutBody } from '../src/pricing.js';
+
+// The packaging amounts come from shop_settings (the admin «تنظیمات» tab,
+// both 0 at launch); these tests price with a set amount so the fee line
+// and its place in the total stay checked.
+const FEES = { tehran: 150000, other: 250000 };
+const TEHRAN_PACKAGING_FEE_TOMAN = FEES.tehran;
 
 const customer = { name: 'سارا', phone: '+989121234567', city: 'تهران', address: 'خیابان ولیعصر، کوچه ۱۲، پلاک ۳', postcode: '' };
 const body = (over = {}) => ({ customer, items: [{ cartKey: 'lamp-a', qty: 1 }], ...over });
@@ -37,7 +43,7 @@ test('rejects bad input', () => {
 });
 
 test('prices from DB with variant, color, discount; shipping never charged', () => {
-  const r = priceCart({
+  const r = priceCart({ packagingFees: FEES,
     items: [{ cartKey: 'lamp-a::h140::c1', qty: 2 }, { cartKey: 'lamp-a', qty: 1 }],
     products,
     discountCode: 'HANDMADE15',
@@ -55,7 +61,7 @@ test('prices from DB with variant, color, discount; shipping never charged', () 
 
 test('unknown / prototype discount codes are ignored', () => {
   for (const code of ['NOPE', 'constructor', '__proto__', 'GLOW10', 'HANDMADE15']) {
-    const r = priceCart({ items: [{ cartKey: 'lamp-a', qty: 1 }], products, discountCode: code, city: 'شیراز' });
+    const r = priceCart({ packagingFees: FEES, items: [{ cartKey: 'lamp-a', qty: 1 }], products, discountCode: code, city: 'شیراز' });
     assert.equal(r.total, 1000000 + 250000); // + packaging fee outside Tehran, never discounted
     assert.equal(r.discountCode, null);
     assert.equal(r.shippingMethod, 'tipax');
@@ -63,7 +69,7 @@ test('unknown / prototype discount codes are ignored', () => {
 });
 
 test('out of stock, unknown and unpriced products are rejected', () => {
-  assert.ok(priceCart({ items: [{ cartKey: 'lamp-b', qty: 1 }], products, discountCode: null, city: 'x' }).error);
-  assert.ok(priceCart({ items: [{ cartKey: 'nope', qty: 1 }], products, discountCode: null, city: 'x' }).error);
-  assert.ok(priceCart({ items: [{ cartKey: 'lamp-c', qty: 1 }], products, discountCode: null, city: 'x' }).error);
+  assert.ok(priceCart({ packagingFees: FEES, items: [{ cartKey: 'lamp-b', qty: 1 }], products, discountCode: null, city: 'x' }).error);
+  assert.ok(priceCart({ packagingFees: FEES, items: [{ cartKey: 'nope', qty: 1 }], products, discountCode: null, city: 'x' }).error);
+  assert.ok(priceCart({ packagingFees: FEES, items: [{ cartKey: 'lamp-c', qty: 1 }], products, discountCode: null, city: 'x' }).error);
 });

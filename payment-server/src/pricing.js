@@ -65,15 +65,19 @@ export function normalizePersianText(s) {
 // ---- City fees (shared rule) -------------------------------------------------
 // ⚠ This block is identical in app.js, api/orders.js and
 // payment-server/src/pricing.js (`npm test` in payment-server/ checks it).
-// Amounts in Toman. Every order carries the packaging fee, on the bill:
-// TEHRAN_PACKAGING_FEE_TOMAN in Tehran, PACKAGING_FEE_TOMAN everywhere else
-// (the free-shipping threshold never waives either); delivery itself stays
-// pay-at-door. Each fee is stored as its own order line (order_items, no
-// product). Outside Tehran the courier is always Tipax, so
+// Amounts in Toman. The two packaging amounts are set by the shop in the
+// admin «تنظیمات» tab (table shop_settings: packaging_fee_tehran,
+// packaging_fee_other) and passed in as { tehran, other } — no amount is
+// written in the code. Tehran's amount applies in Tehran, the other one
+// everywhere else, decided from the city alone. A fee of 0 adds no line
+// (no fee at all). Above 0 it is on the bill: the free-shipping threshold
+// never waives it, and it is added after every discount and never
+// discounted; delivery itself stays pay-at-door. Each fee is stored as its
+// own order line (order_items, no product), so an order keeps the fee it
+// was placed with. Outside Tehran the courier is always Tipax, so
 // TIPAX_EXTRA_FEE_TOMAN applies to the same orders — it is OFF (0) until
-// confirmed; a fee of 0 adds no line.
-export const PACKAGING_FEE_TOMAN = 250000;
-export const TEHRAN_PACKAGING_FEE_TOMAN = 150000;
+// confirmed.
+export const PACKAGING_FEE_MAX_TOMAN = 1000000;
 export const TIPAX_EXTRA_FEE_TOMAN = 0;
 export const PACKAGING_FEE_LABEL = 'هزینه بسته‌بندی';
 export const TIPAX_EXTRA_FEE_LABEL = 'هزینه اضافه تیپاکس';
@@ -87,14 +91,35 @@ export function isTehranCity(rawCity) {
   return TEHRAN_NAMES.includes(city.split(/\s*[-–—,،(/]\s*/)[0].trim());
 }
 
+/** One packaging amount: a whole number of Toman from 0 to
+ * PACKAGING_FEE_MAX_TOMAN (a bigint column may arrive as a digit string),
+ * else null. */
+export function packagingFeeAmount(v) {
+  const n = typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v.trim()) : v;
+  return Number.isSafeInteger(n) && n >= 0 && n <= PACKAGING_FEE_MAX_TOMAN ? n : null;
+}
+
+/** A shop_settings row → { tehran, other }, or null when either amount is
+ * missing or not valid (never a guessed amount). */
+export function packagingFeesFrom(row) {
+  if (!row || typeof row !== 'object') return null;
+  const tehran = packagingFeeAmount(row.packaging_fee_tehran);
+  const other = packagingFeeAmount(row.packaging_fee_other);
+  return tehran == null || other == null ? null : { tehran, other };
+}
+
 /** The fees a city adds to the bill, as [{ label, amount }]: the packaging
- * fee (Tehran's or everywhere else's) and, outside Tehran, the Tipax extra.
- * None for an empty city (both servers reject an empty city). */
-export function cityFees(rawCity) {
+ * fee (packagingFees.tehran in Tehran, packagingFees.other everywhere else)
+ * when above 0 and, outside Tehran, the Tipax extra. None for an empty city
+ * (the payment server rejects an empty city). Throws without valid amounts. */
+export function cityFees(rawCity, packagingFees) {
+  const tehranFee = packagingFeeAmount(packagingFees && packagingFees.tehran);
+  const otherFee = packagingFeeAmount(packagingFees && packagingFees.other);
+  if (tehranFee == null || otherFee == null) throw new Error('cityFees: packaging fees { tehran, other } are required');
   if (!normalizePersianText(rawCity)) return [];
   const tehran = isTehranCity(rawCity);
   const fees = [];
-  const packaging = tehran ? TEHRAN_PACKAGING_FEE_TOMAN : PACKAGING_FEE_TOMAN;
+  const packaging = tehran ? tehranFee : otherFee;
   if (packaging > 0) fees.push({ label: PACKAGING_FEE_LABEL, amount: packaging });
   if (!tehran && TIPAX_EXTRA_FEE_TOMAN > 0) fees.push({ label: TIPAX_EXTRA_FEE_LABEL, amount: TIPAX_EXTRA_FEE_TOMAN });
   return fees;
@@ -346,11 +371,13 @@ export function validateCheckoutBody(body) {
  * discount, discountCode, fees, total, shippingMethod, shippingCost }.
  * subtotal is the products at the prices charged (after campaigns);
  * listSubtotal the same at list prices. orderItems and total also include
- * cityFees(city), added after every discount and never discounted. A
- * discounted line also carries list_price and campaign_name. `codes`
- * defaults to DISCOUNT_CODES (tests pass their own).
+ * cityFees(city, packagingFees), added after every discount and never
+ * discounted. packagingFees: { tehran, other } in Toman, as the server read
+ * them from shop_settings (required — no default amount). A discounted line
+ * also carries list_price and campaign_name. `codes` defaults to
+ * DISCOUNT_CODES (tests pass their own).
  */
-export function priceCart({ items, products, discountCode, city, campaigns = [], now = Date.now(), codes = DISCOUNT_CODES }) {
+export function priceCart({ items, products, discountCode, city, packagingFees, campaigns = [], now = Date.now(), codes = DISCOUNT_CODES }) {
   const bySlug = Object.fromEntries(products.map((p) => [p.slug, p]));
   const active = (Array.isArray(campaigns) ? campaigns : []).filter((c) => campaignIsActive(c, now));
   const orderItems = [];
@@ -403,10 +430,11 @@ export function priceCart({ items, products, discountCode, city, campaigns = [],
   const freeShip = !method.payAtDoor && base >= FREE_SHIP_OVER;
   const shipCost = method.payAtDoor || freeShip ? 0 : method.cost;
 
-  // City fees (packaging, Tehran's or the rest's) from the city alone — nothing the
-  // client sends about fees is read. Each is stored as its own order line,
-  // and is part of the total sent to ZarinPal.
-  const fees = cityFees(city);
+  // City fees (packaging, Tehran's or the rest's amount from shop_settings)
+  // from the city alone — nothing the client sends about fees is read. Each
+  // fee above 0 is stored as its own order line and is part of the total
+  // sent to ZarinPal; a fee of 0 adds no line.
+  const fees = cityFees(city, packagingFees);
   for (const f of fees) orderItems.push({ product_id: null, name_fa: f.label, qty: 1, unit_price: f.amount });
 
   return {

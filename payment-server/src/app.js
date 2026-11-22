@@ -201,11 +201,14 @@ export function createApp({ config, db, zarinpal, notifyPaid = () => {}, logger 
         const slugs = [...new Set(input.items.map((it) => parseCartKey(it.cartKey).id))];
         const products = await guard.run('fetch_products', () => db.fetchProductsBySlugs(slugs));
         const campaigns = await guard.run('fetch_campaigns', () => db.fetchActiveCampaigns());
+        // The packaging amounts from shop_settings (never from the browser).
+        const packagingFees = await guard.run('fetch_fees', () => db.fetchPackagingFees());
         guard.at('price');
         const priced = priceCart({
           items: input.items,
           products,
           campaigns,
+          packagingFees,
           now: Date.now(),
           discountCode: input.discountCode,
           city: input.city,

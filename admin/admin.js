@@ -103,6 +103,7 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
     document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
     if (btn.dataset.tab === 'orders') loadOrders();
     if (btn.dataset.tab === 'discounts') loadCampaigns();
+    if (btn.dataset.tab === 'settings') loadSettings();
   });
 });
 
@@ -2412,6 +2413,147 @@ document.getElementById('discount-list').addEventListener('click', async (e) => 
   }
   loadCampaigns();
 });
+
+/* ---- Settings («تنظیمات»): the packaging fee -----------------------------
+   The single shop_settings row (supabase/migration-shop-settings.sql): the
+   packaging amount in Tehran and in every other city, in Toman. 0 = no fee
+   (no «هزینه بسته‌بندی» line at all). The payment server reads the row on
+   every checkout and decides what is charged; orders already placed keep
+   their own fee lines. updated_at is set by the database. */
+
+const PACKAGING_FEE_MAX_TOMAN = 1000000;
+const SETTINGS_FIELDS = [
+  { key: 'packaging_fee_tehran', id: 'st-fee-tehran', label: 'هزینه بسته‌بندی — تهران' },
+  { key: 'packaging_fee_other', id: 'st-fee-other', label: 'هزینه بسته‌بندی — سایر شهرها' },
+];
+const MISSING_SETTINGS_TABLE =
+  'جدول تنظیمات هنوز ساخته نشده است. اول فایل supabase/migration-shop-settings.sql را در Supabase اجرا کنید. تا آن موقع هیچ هزینه بسته‌بندی‌ای گرفته نمی‌شود.';
+const MISSING_SETTINGS_ROW =
+  'ردیف تنظیمات در پایگاه داده پیدا نشد؛ تا درست نشود پرداخت آنلاین انجام نمی‌شود. فایل supabase/migration-shop-settings.sql را دوباره در Supabase اجرا کنید.';
+let SETTINGS_CACHE = null;
+
+/** One typed amount → { value } (whole Toman, 0…1,000,000) or { error }.
+ * Accepts Persian/Arabic digits and thousands separators. */
+function packagingFeeField(raw, label) {
+  const t = toLatinDigits(String(raw ?? '')).replace(/[\s,٬،]/g, '');
+  if (!t) return { error: `«${label}» را وارد کنید (برای بدون هزینه، صفر بنویسید).` };
+  if (/^[-−–]/.test(t)) return { error: `«${label}» نمی‌تواند منفی باشد.` };
+  if (!/^[0-9]+$/.test(t)) return { error: `«${label}»: فقط عدد صحیح به تومان وارد کنید (بدون حروف و اعشار).` };
+  const value = Number(t);
+  if (!Number.isSafeInteger(value) || value > PACKAGING_FEE_MAX_TOMAN) {
+    return { error: `«${label}» حداکثر ${faNum(PACKAGING_FEE_MAX_TOMAN)} تومان است.` };
+  }
+  return { value };
+}
+
+/** The form's two texts { packaging_fee_tehran, packaging_fee_other } → the
+ * update for shop_settings ({ row }) or the first error ({ error }). */
+function packagingFeesForm(values) {
+  const row = {};
+  for (const f of SETTINGS_FIELDS) {
+    const r = packagingFeeField(values && values[f.key], f.label);
+    if (r.error) return { error: r.error };
+    row[f.key] = r.value;
+  }
+  return { row };
+}
+
+/** «۲ آذر ۱۴۰۵، ساعت ۱۴:۳۰» (Tehran time) for updated_at; '' when unknown. */
+function settingsChangedFa(iso) {
+  const ms = Date.parse(iso || '');
+  if (Number.isNaN(ms)) return '';
+  const d = new Date(ms + TEHRAN_UTC_OFFSET_MIN * 60000);
+  const hm = [d.getUTCHours(), d.getUTCMinutes()].map((n) => String(n).padStart(2, '0')).join(':');
+  return `${campaignDateFa(iso)}، ساعت ${hm.replace(/[0-9]/g, (x) => '۰۱۲۳۴۵۶۷۸۹'[x])}`;
+}
+
+function settingsFormHtml(row) {
+  const fields = SETTINGS_FIELDS.map(
+    (f) => `
+      <div class="st-field">
+        <label for="${f.id}">${escapeHtml(f.label)}</label>
+        <div class="st-input">
+          <input type="text" inputmode="numeric" dir="ltr" class="fee-input" id="${f.id}" value="${escapeAttr(formatPrice(row ? row[f.key] : ''))}" autocomplete="off">
+          <span>تومان</span>
+        </div>
+      </div>`
+  ).join('');
+  const changed = row && settingsChangedFa(row.updated_at);
+  return `${fields}
+      <div class="st-actions">
+        <button class="btn" type="button" id="st-save">ذخیره</button>
+        <div class="msg" id="st-msg" role="status"></div>
+      </div>
+      <div class="st-updated" id="st-updated">${changed ? 'آخرین تغییر: ' + escapeHtml(changed) : ''}</div>`;
+}
+
+// Same thousands separators as the price fields (formatPrice /
+// reformatPriceInput) while only digits are typed; anything else (a minus, a
+// letter, a decimal point) is left as typed so «ذخیره» can say what is wrong
+// instead of silently dropping it.
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (!el.classList || !el.classList.contains('fee-input')) return;
+  if (!/^[0-9۰-۹٠-٩,٬\s]*$/.test(el.value)) return;
+  const { value, caret } = reformatPriceInput(el.value, el.selectionStart ?? el.value.length);
+  if (value !== el.value) el.value = value;
+  if (document.activeElement === el) el.setSelectionRange(caret, caret);
+});
+
+function setSettingsMsg(text, cls = '') {
+  const msg = document.getElementById('st-msg');
+  if (!msg) return;
+  msg.textContent = text;
+  msg.className = 'msg' + (cls ? ' ' + cls : '');
+}
+
+function settingsErrorText(error) {
+  const m = String((error && (error.message || error.code)) || '');
+  if (error && (error.code === '42P01' || error.code === 'PGRST205' || (/shop_settings/.test(m) && /does not exist|could not find/i.test(m)))) return MISSING_SETTINGS_TABLE;
+  return adminErrorText(error);
+}
+
+async function loadSettings() {
+  const box = document.getElementById('settings-box');
+  box.innerHTML = 'در حال بارگذاری...';
+  const { data, error } = await sb.from('shop_settings').select('packaging_fee_tehran, packaging_fee_other, updated_at').eq('id', true);
+  if (error) {
+    if (isNetworkError(error)) return showRetry(box, loadSettings);
+    box.innerHTML = `<p class="msg error">${escapeHtml(settingsErrorText(error))}</p>`;
+    return;
+  }
+  if (!data || data.length !== 1) {
+    box.innerHTML = `<p class="msg error">${escapeHtml(MISSING_SETTINGS_ROW)}</p>`;
+    return;
+  }
+  SETTINGS_CACHE = data[0];
+  box.innerHTML = settingsFormHtml(SETTINGS_CACHE);
+  document.getElementById('st-save').addEventListener('click', () => saveSettings());
+}
+
+async function saveSettings() {
+  const values = Object.fromEntries(SETTINGS_FIELDS.map((f) => [f.key, document.getElementById(f.id).value]));
+  const form = packagingFeesForm(values);
+  if (form.error) return setSettingsMsg(form.error, 'error');
+  const btn = document.getElementById('st-save');
+  btn.disabled = true;
+  setSettingsMsg('در حال ذخیره...');
+  const { data, error } = await sb
+    .from('shop_settings')
+    .update(form.row)
+    .eq('id', true)
+    .select('packaging_fee_tehran, packaging_fee_other, updated_at');
+  btn.disabled = false;
+  if (error) return setSettingsMsg('خطا: ' + settingsErrorText(error), 'error');
+  // RLS answers a refused update with no row and no error: never "saved".
+  if (!data || data.length !== 1) return setSettingsMsg('ذخیره نشد: اجازه‌ی تغییر تنظیمات را ندارید یا ردیف تنظیمات پیدا نشد.', 'error');
+  SETTINGS_CACHE = data[0];
+  for (const f of SETTINGS_FIELDS) document.getElementById(f.id).value = formatPrice(SETTINGS_CACHE[f.key]);
+  const changed = settingsChangedFa(SETTINGS_CACHE.updated_at);
+  document.getElementById('st-updated').textContent = changed ? 'آخرین تغییر: ' + changed : '';
+  const fa = (n) => (Number(n) > 0 ? money(n) : 'بدون هزینه');
+  setSettingsMsg(`ذخیره شد. تهران: ${fa(SETTINGS_CACHE.packaging_fee_tehran)} — سایر شهرها: ${fa(SETTINGS_CACHE.packaging_fee_other)}. از همین حالا روی سفارش‌های جدید اعمال می‌شود.`, 'ok');
+}
 
 // Boot
 checkAdminAndRender();

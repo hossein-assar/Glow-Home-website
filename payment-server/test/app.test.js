@@ -15,6 +15,9 @@ const config = {
 
 let orders, items, seq, zp, logs;
 let campaigns = []; // discount_campaigns rows the fake database returns
+// The shop_settings amounts the fake database returns (a set amount here, so
+// the fee line stays checked; both 0 is covered in packaging-settings.test.js).
+const packagingFees = { tehran: 150000, other: 250000 };
 
 function fakeDb() {
   return {
@@ -29,6 +32,9 @@ function fakeDb() {
     },
     async fetchActiveCampaigns() {
       return campaigns;
+    },
+    async fetchPackagingFees() {
+      return { ...packagingFees };
     },
     async nextOrderCode() { return 'GH-' + seq++; },
     async createOrder(o, its) {

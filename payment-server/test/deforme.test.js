@@ -7,8 +7,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { SHADE_TYPES, TEHRAN_PACKAGING_FEE_TOMAN, priceCart, validateCheckoutBody } from '../src/pricing.js';
+import { SHADE_TYPES,  priceCart, validateCheckoutBody } from '../src/pricing.js';
 import { tomanToGatewayAmount } from '../src/config.js';
+
+// The packaging amounts come from shop_settings (the admin «تنظیمات» tab,
+// both 0 at launch); these tests price with a set amount so the fee line
+// and its place in the total stay checked.
+const FEES = { tehran: 150000, other: 250000 };
+const TEHRAN_PACKAGING_FEE_TOMAN = FEES.tehran;
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
@@ -62,7 +68,7 @@ const PRICES = [
 ];
 
 // Tehran: product prices only (the packaging fee outside Tehran: city-fees.test.js)
-const price = (cartKey, qty = 1) => priceCart({ items: [{ cartKey, qty }], products, discountCode: null, city: 'تهران' });
+const price = (cartKey, qty = 1) => priceCart({ packagingFees: FEES, items: [{ cartKey, qty }], products, discountCode: null, city: 'تهران' });
 const ordersLine = (product, cartKey) => {
   const { height, shade } = orders.parseCartKey(cartKey);
   return orders.shadeLine(product, height, shade);
@@ -130,7 +136,7 @@ test('a tampered client price for deforme is ignored: the price comes from the D
   });
   assert.equal(v.error, undefined);
   assert.deepEqual(v.value.items, [{ cartKey: 'deforme::h140::smacrame', qty: 1 }]);
-  const r = priceCart({ items: v.value.items, products, discountCode: null, city: 'تهران' });
+  const r = priceCart({ packagingFees: FEES, items: v.value.items, products, discountCode: null, city: 'تهران' });
   assert.equal(r.total, 13500000 + TEHRAN_PACKAGING_FEE_TOMAN);
   assert.equal(tomanToGatewayAmount(r.total), 135000000 + TEHRAN_PACKAGING_FEE_TOMAN * 10);
 });

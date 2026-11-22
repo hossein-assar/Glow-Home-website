@@ -65,7 +65,7 @@ test('api/orders.js keeps its pricing helpers', () => {
   for (const name of ['parseCartKey', 'shadeLine', 'hasShadeTypes', 'withBaseSize', 'sizeLine', 'cityFees', 'shippingMethodForCity']) {
     assert.equal(typeof orders[name], 'function', name);
   }
-  assert.deepEqual(orders.cityFees('کرج'), [{ label: 'هزینه بسته‌بندی', amount: 250000 }]);
+  assert.deepEqual(orders.cityFees('کرج', { tehran: 150000, other: 250000 }), [{ label: 'هزینه بسته‌بندی', amount: 250000 }]);
   assert.equal(orders.shippingMethodForCity('تهران'), 'peyk');
 });
 

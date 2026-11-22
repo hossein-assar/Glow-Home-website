@@ -5,8 +5,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { SHADE_TYPES, TEHRAN_PACKAGING_FEE_TOMAN, priceCart, validateCheckoutBody } from '../src/pricing.js';
+import { SHADE_TYPES,  priceCart, validateCheckoutBody } from '../src/pricing.js';
 import { tomanToGatewayAmount } from '../src/config.js';
+
+// The packaging amounts come from shop_settings (the admin «تنظیمات» tab,
+// both 0 at launch); these tests price with a set amount so the fee line
+// and its place in the total stay checked.
+const FEES = { tehran: 150000, other: 250000 };
+const TEHRAN_PACKAGING_FEE_TOMAN = FEES.tehran;
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
@@ -48,7 +54,7 @@ const PRICES = [
 ];
 
 // Tehran: product prices only (the packaging fee outside Tehran: city-fees.test.js)
-const price = (cartKey, qty = 1) => priceCart({ items: [{ cartKey, qty }], products, discountCode: null, city: 'تهران' });
+const price = (cartKey, qty = 1) => priceCart({ packagingFees: FEES, items: [{ cartKey, qty }], products, discountCode: null, city: 'تهران' });
 const ordersLine = (cartKey) => {
   const { height, shade } = orders.parseCartKey(cartKey);
   return orders.shadeLine(gisoo, height, shade);
@@ -69,7 +75,7 @@ for (const [h, shade, toman] of PRICES) {
 }
 
 test('same lamp with two shade types = two separate lines', () => {
-  const r = priceCart({
+  const r = priceCart({ packagingFees: FEES,
     items: [{ cartKey: 'gisoo::h140::splain', qty: 1 }, { cartKey: 'gisoo::h140::sembroidered', qty: 2 }],
     products,
     discountCode: null,
@@ -110,7 +116,7 @@ test('a tampered client price is ignored: the price comes from the DB only', () 
   });
   assert.equal(v.error, undefined);
   assert.deepEqual(v.value.items, [{ cartKey: 'gisoo::h140::sembroidered', qty: 1 }]);
-  const r = priceCart({ items: v.value.items, products, discountCode: null, city: 'تهران' });
+  const r = priceCart({ packagingFees: FEES, items: v.value.items, products, discountCode: null, city: 'تهران' });
   assert.equal(r.total, 15450000 + TEHRAN_PACKAGING_FEE_TOMAN);
   assert.equal(tomanToGatewayAmount(r.total), 154500000 + TEHRAN_PACKAGING_FEE_TOMAN * 10);
   // A shade price smuggled into the cart key is not a stored option either.
@@ -120,7 +126,7 @@ test('a tampered client price is ignored: the price comes from the DB only', () 
 test('a broken stored shade price is never charged as free', () => {
   const broken = { ...gisoo, variants: [{ height: 140, price: 0, shades: { plain: 0, embroidered: 'x' } }] };
   for (const key of ['gisoo::h140::splain', 'gisoo::h140::sembroidered']) {
-    const r = priceCart({ items: [{ cartKey: key, qty: 1 }], products: [broken], discountCode: null, city: 'x' });
+    const r = priceCart({ packagingFees: FEES, items: [{ cartKey: key, qty: 1 }], products: [broken], discountCode: null, city: 'x' });
     assert.match(r.error, /قیمت/);
   }
 });

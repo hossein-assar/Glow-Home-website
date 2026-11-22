@@ -84,15 +84,19 @@ function normalizePersianText(s) {
 // ---- City fees (shared rule) -------------------------------------------------
 // ⚠ This block is identical in app.js, api/orders.js and
 // payment-server/src/pricing.js (`npm test` in payment-server/ checks it).
-// Amounts in Toman. Every order carries the packaging fee, on the bill:
-// TEHRAN_PACKAGING_FEE_TOMAN in Tehran, PACKAGING_FEE_TOMAN everywhere else
-// (the free-shipping threshold never waives either); delivery itself stays
-// pay-at-door. Each fee is stored as its own order line (order_items, no
-// product). Outside Tehran the courier is always Tipax, so
+// Amounts in Toman. The two packaging amounts are set by the shop in the
+// admin «تنظیمات» tab (table shop_settings: packaging_fee_tehran,
+// packaging_fee_other) and passed in as { tehran, other } — no amount is
+// written in the code. Tehran's amount applies in Tehran, the other one
+// everywhere else, decided from the city alone. A fee of 0 adds no line
+// (no fee at all). Above 0 it is on the bill: the free-shipping threshold
+// never waives it, and it is added after every discount and never
+// discounted; delivery itself stays pay-at-door. Each fee is stored as its
+// own order line (order_items, no product), so an order keeps the fee it
+// was placed with. Outside Tehran the courier is always Tipax, so
 // TIPAX_EXTRA_FEE_TOMAN applies to the same orders — it is OFF (0) until
-// confirmed; a fee of 0 adds no line.
-const PACKAGING_FEE_TOMAN = 250000;
-const TEHRAN_PACKAGING_FEE_TOMAN = 150000;
+// confirmed.
+const PACKAGING_FEE_MAX_TOMAN = 1000000;
 const TIPAX_EXTRA_FEE_TOMAN = 0;
 const PACKAGING_FEE_LABEL = 'هزینه بسته‌بندی';
 const TIPAX_EXTRA_FEE_LABEL = 'هزینه اضافه تیپاکس';
@@ -106,14 +110,35 @@ function isTehranCity(rawCity) {
   return TEHRAN_NAMES.includes(city.split(/\s*[-–—,،(/]\s*/)[0].trim());
 }
 
+/** One packaging amount: a whole number of Toman from 0 to
+ * PACKAGING_FEE_MAX_TOMAN (a bigint column may arrive as a digit string),
+ * else null. */
+function packagingFeeAmount(v) {
+  const n = typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v.trim()) : v;
+  return Number.isSafeInteger(n) && n >= 0 && n <= PACKAGING_FEE_MAX_TOMAN ? n : null;
+}
+
+/** A shop_settings row → { tehran, other }, or null when either amount is
+ * missing or not valid (never a guessed amount). */
+function packagingFeesFrom(row) {
+  if (!row || typeof row !== 'object') return null;
+  const tehran = packagingFeeAmount(row.packaging_fee_tehran);
+  const other = packagingFeeAmount(row.packaging_fee_other);
+  return tehran == null || other == null ? null : { tehran, other };
+}
+
 /** The fees a city adds to the bill, as [{ label, amount }]: the packaging
- * fee (Tehran's or everywhere else's) and, outside Tehran, the Tipax extra.
- * None for an empty city (both servers reject an empty city). */
-function cityFees(rawCity) {
+ * fee (packagingFees.tehran in Tehran, packagingFees.other everywhere else)
+ * when above 0 and, outside Tehran, the Tipax extra. None for an empty city
+ * (the payment server rejects an empty city). Throws without valid amounts. */
+function cityFees(rawCity, packagingFees) {
+  const tehranFee = packagingFeeAmount(packagingFees && packagingFees.tehran);
+  const otherFee = packagingFeeAmount(packagingFees && packagingFees.other);
+  if (tehranFee == null || otherFee == null) throw new Error('cityFees: packaging fees { tehran, other } are required');
   if (!normalizePersianText(rawCity)) return [];
   const tehran = isTehranCity(rawCity);
   const fees = [];
-  const packaging = tehran ? TEHRAN_PACKAGING_FEE_TOMAN : PACKAGING_FEE_TOMAN;
+  const packaging = tehran ? tehranFee : otherFee;
   if (packaging > 0) fees.push({ label: PACKAGING_FEE_LABEL, amount: packaging });
   if (!tehran && TIPAX_EXTRA_FEE_TOMAN > 0) fees.push({ label: TIPAX_EXTRA_FEE_LABEL, amount: TIPAX_EXTRA_FEE_TOMAN });
   return fees;
@@ -358,6 +383,10 @@ let ITEMS = [];
 // the database returns only the active ones). The payment server reads its
 // own copy and decides the price charged; see the shared block above.
 let CAMPAIGNS = [];
+// The packaging amounts (shop_settings, set in the admin «تنظیمات» tab),
+// read with the catalog only to show them — the payment server reads its own
+// copy and decides what is charged. 0 (no fee) until they are read.
+let PACKAGING_FEES = { tehran: 0, other: 0 };
 
 function buildItems() {
   OUT = new Set(OUT_OF_STOCK);
@@ -727,15 +756,16 @@ function totals() {
   else if (freeShip) shipLabel = 'رایگان';
   else shipLabel = money(method.cost);
 
-  // The packaging fee for the city — Tehran's or everywhere else's (see
-  // cityFees) — always on the bill.
-  const fees = cityFees(state.form.city);
+  // The packaging fee for the city — Tehran's or everywhere else's amount
+  // from shop_settings (see cityFees); none when that amount is 0.
+  const fees = cityFees(state.form.city, PACKAGING_FEES);
   const feeTotal = fees.reduce((sum, f) => sum + f.amount, 0);
 
   return { rows, subtotal, campaignDiscount, codeDiscount, discount, base, method, freeShip, shipCost, shipLabel, fees, total: base + shipCost + feeTotal };
 }
 
-/** The «هزینه بسته‌بندی» row(s) of a summary — empty only before a city is chosen. */
+/** The «هزینه بسته‌بندی» row(s) of a summary — empty before a city is
+ * chosen and whenever the city's packaging amount is 0. */
 function feeRowsHtml(t) {
   return t.fees.map((f) => `<div class="sum-row"><span>${esc(f.label)}</span><span>${money(f.amount)}</span></div>`).join('');
 }
@@ -2594,7 +2624,7 @@ function startOnlinePayment(payload, fail) {
 function priceChanged(res, fail) {
   const shown = Number.isSafeInteger(res.total) ? 'مبلغ جدید: ' + money(res.total) + '. ' : '';
   const msg =
-    'مبلغ سفارش تغییر کرده است (مثلاً یک تخفیف تمام یا شروع شده است). ' +
+    'مبلغ سفارش تغییر کرده است (مثلاً یک تخفیف یا هزینه بسته‌بندی تغییر کرده است). ' +
     shown +
     'هیچ مبلغی پرداخت نشده است؛ سبد را بررسی کنید و دوباره «پرداخت آنلاین» را بزنید.';
   return refreshPrices().then(() => fail(msg), () => fail(msg));
@@ -3199,6 +3229,7 @@ async function loadProductsFromSupabase() {
   }
 
   CAMPAIGNS = await fetchCampaigns(getSupabaseClient());
+  PACKAGING_FEES = await fetchPackagingFees(getSupabaseClient(), PACKAGING_FEES);
   applyCatalog(data);
   state.catalog = 'ready';
   render();
@@ -3225,12 +3256,42 @@ async function fetchCampaigns(sb, timeoutMs = 5000) {
   }
 }
 
-/** Fresh prices and campaigns without the loading screen (after the
- * payment server reported a different total). */
+/** The packaging amounts { tehran, other } from shop_settings. Before
+ * supabase/migration-shop-settings.sql has run there is no table: no fee
+ * (both 0). Any other failure keeps `previous` (0 at the first load) — the
+ * payment server still decides, and checkout then shows its total. */
+async function fetchPackagingFees(sb, previous, timeoutMs = 5000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const { data, error } = await sb
+      .from('shop_settings')
+      .select('packaging_fee_tehran, packaging_fee_other')
+      .eq('id', true)
+      .abortSignal(ctrl.signal);
+    if (error) {
+      const m = String(error.message || '');
+      if (error.code === '42P01' || error.code === 'PGRST205' || /does not exist|could not find the table/i.test(m)) return { tehran: 0, other: 0 };
+      throw new Error(m || error.code || 'error');
+    }
+    const fees = packagingFeesFrom(Array.isArray(data) ? data[0] : null);
+    if (!fees) throw new Error('no valid shop_settings row');
+    return fees;
+  } catch (e) {
+    console.warn('[glow] packaging fees unavailable:', e.message);
+    return previous;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Fresh prices, campaigns and packaging fees without the loading screen
+ * (after the payment server reported a different total). */
 async function refreshPrices() {
   const sb = getSupabaseClient();
   const data = await fetchCatalog(sb, CATALOG_TRY_MS[0]);
   CAMPAIGNS = await fetchCampaigns(sb);
+  PACKAGING_FEES = await fetchPackagingFees(sb, PACKAGING_FEES);
   applyCatalog(data);
 }
 

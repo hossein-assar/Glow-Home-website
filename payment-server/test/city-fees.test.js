@@ -1,15 +1,20 @@
-// Packaging fee on every order, on the bill (the online total and the order
-// total), never waived: 150,000 Toman in Tehran, 250,000 everywhere else.
-// TIPAX_EXTRA_FEE_TOMAN (outside Tehran only) is prepared but 0. One shared rule — identical in app.js, api/orders.js and
-// payment-server/src/pricing.js — and the servers take the fee from the city
-// alone. Stored as its own order line «هزینه بسته‌بندی» (no product).
+// The packaging fee rule: the amounts come from shop_settings (the admin
+// «تنظیمات» tab) as { tehran, other } — Tehran's amount in Tehran, the other
+// one everywhere else — and, when above 0, it is on the bill (the online
+// total and the order total), never waived. A 0 amount means no line at all
+// (packaging-settings.test.js covers 0 and the database read). These tests
+// use a set amount (150,000 / 250,000) so the rule stays checked.
+// TIPAX_EXTRA_FEE_TOMAN (outside Tehran only) is prepared but 0. One shared
+// rule — identical in app.js, api/orders.js and payment-server/src/pricing.js
+// — and the servers take the fee from the city alone. Stored as its own
+// order line «هزینه بسته‌بندی» (no product).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import {
   cityFees, isTehranCity, shippingMethodForCity, priceCart, validateCheckoutBody,
-  PACKAGING_FEE_TOMAN, TEHRAN_PACKAGING_FEE_TOMAN, TIPAX_EXTRA_FEE_TOMAN, FREE_SHIP_OVER,
+  PACKAGING_FEE_MAX_TOMAN, TIPAX_EXTRA_FEE_TOMAN, FREE_SHIP_OVER,
 } from '../src/pricing.js';
 import { tomanToGatewayAmount } from '../src/config.js';
 import { createApp } from '../src/app.js';
@@ -19,6 +24,9 @@ const appJs = read('../../app.js');
 const ordersJs = read('../../api/orders.js');
 const pricingJs = read('../src/pricing.js');
 const adminJs = read('../../admin/admin.js');
+
+// A set amount, as if saved in the admin «تنظیمات» tab.
+const FEES = { tehran: 150000, other: 250000 };
 
 const FEE_LINE = { product_id: null, name_fa: 'هزینه بسته‌بندی', qty: 1, unit_price: 250000 };
 const TEHRAN_FEE_LINE = { product_id: null, name_fa: 'هزینه بسته‌بندی', qty: 1, unit_price: 150000 };
@@ -57,15 +65,23 @@ test('the city-fee rule is the same block in app.js, api/orders.js and pricing.j
   assert.equal(norm(ordersJs), norm(pricingJs));
 });
 
-test('amounts: packaging 150,000 Toman in Tehran, 250,000 elsewhere; the Tipax extra is prepared but off', () => {
-  assert.equal(TEHRAN_PACKAGING_FEE_TOMAN, 150000);
-  assert.equal(PACKAGING_FEE_TOMAN, 250000);
-  // one named constant in each copy, never a typed 150000 elsewhere in the code
+test('amounts: no packaging amount is written in the code — they are parameters (from shop_settings); the Tipax extra is prepared but off', () => {
   for (const [name, src] of [['app.js', appJs], ['api/orders.js', ordersJs], ['pricing.js', pricingJs]]) {
-    assert.equal((src.match(/TEHRAN_PACKAGING_FEE_TOMAN = 150000;/g) || []).length, 1, name);
-    assert.equal((src.match(/150000|150,000|۱۵۰٬۰۰۰|۱۵۰,۰۰۰/g) || []).length, 1, name + ': the amount appears only in its constant');
+    assert.doesNotMatch(src, /\b(TEHRAN_)?PACKAGING_FEE_TOMAN\b/, name + ': the old constants are gone');
+    assert.doesNotMatch(src, /(?<![0-9])(150000|250000)(?![0-9])|(?<![0-9,])(150,000|250,000)|۱۵۰٬۰۰۰|۲۵۰٬۰۰۰/, name + ': no old amount typed anywhere');
+    assert.equal((src.match(/PACKAGING_FEE_MAX_TOMAN = 1000000;/g) || []).length, 1, name);
   }
+  assert.equal(PACKAGING_FEE_MAX_TOMAN, 1000000);
   assert.equal(TIPAX_EXTRA_FEE_TOMAN, 0);
+  assert.match(block(pricingJs), /const TIPAX_EXTRA_FEE_TOMAN = 0;/);
+});
+
+test('cityFees needs the amounts: missing or invalid amounts throw instead of charging a guessed fee', () => {
+  for (const bad of [undefined, null, {}, { tehran: 0 }, { tehran: -1, other: 0 }, { tehran: 0, other: 1000001 }, { tehran: 1.5, other: 0 }, { tehran: '10a', other: 0 }]) {
+    assert.throws(() => cityFees('تهران', bad), /packaging fees/, JSON.stringify(bad));
+  }
+  assert.deepEqual(cityFees('تهران', { tehran: '150000', other: '0' }), [{ label: 'هزینه بسته‌بندی', amount: 150000 }], 'a bigint as a digit string');
+  assert.deepEqual(cityFees('کرج', { tehran: 0, other: 1000000 }), [{ label: 'هزینه بسته‌بندی', amount: 1000000 }], 'the maximum');
 });
 
 // ---- deciding "in Tehran" ---------------------------------------------------------------
@@ -73,7 +89,7 @@ test('amounts: packaging 150,000 Toman in Tehran, 250,000 elsewhere; the Tipax e
 test('every spelling of Tehran is Tehran: the Tehran packaging fee (150,000), courier پیک', () => {
   for (const city of TEHRAN) {
     assert.equal(isTehranCity(city), true, JSON.stringify(city));
-    assert.deepEqual(cityFees(city), [{ label: 'هزینه بسته‌بندی', amount: 150000 }], JSON.stringify(city));
+    assert.deepEqual(cityFees(city, FEES), [{ label: 'هزینه بسته‌بندی', amount: 150000 }], JSON.stringify(city));
     assert.equal(shippingMethodForCity(city), 'peyk', JSON.stringify(city));
   }
 });
@@ -81,7 +97,7 @@ test('every spelling of Tehran is Tehran: the Tehran packaging fee (150,000), co
 test('outside Tehran (Karaj, Isfahan, Arabic ك/ي spellings, …): the packaging fee, courier تیپاکس', () => {
   for (const city of OUTSIDE) {
     assert.equal(isTehranCity(city), false, city);
-    assert.deepEqual(cityFees(city), [{ label: 'هزینه بسته‌بندی', amount: 250000 }], city);
+    assert.deepEqual(cityFees(city, FEES), [{ label: 'هزینه بسته‌بندی', amount: 250000 }], city);
     assert.equal(shippingMethodForCity(city), 'tipax', city);
   }
   // a different city that merely starts with the letters of تهران is not Tehran
@@ -89,7 +105,7 @@ test('outside Tehran (Karaj, Isfahan, Arabic ك/ي spellings, …): the packagin
 });
 
 test('empty city: no fee from the rule — and the payment server refuses the order («شهر را وارد کنید.»)', () => {
-  for (const city of ['', '   ', '‌', null, undefined]) assert.deepEqual(cityFees(city), [], String(city));
+  for (const city of ['', '   ', '‌', null, undefined]) assert.deepEqual(cityFees(city, FEES), [], String(city));
   const body = { customer: { name: 'سارا', phone: '+989121234567', city: '  ', address: 'خیابان ولیعصر، کوچه ۱۲، پلاک ۳', postcode: '' }, items: CART };
   assert.equal(validateCheckoutBody(body).error, 'شهر را وارد کنید.');
 });
@@ -100,14 +116,14 @@ test('the Tipax extra, once set above 0, adds its own line outside Tehran only',
     `function normalizePersianText(s) { return String(s ?? '').replace(/[\\u200c\\u200e\\u200f]/g, '').trim().replace(/\\s+/g, ' ').replace(/[يى]/g, 'ی').replace(/ك/g, 'ک'); }
      ${src} return { cityFees };`
   )();
-  assert.deepEqual(fees('کرج'), [{ label: 'هزینه بسته‌بندی', amount: 250000 }, { label: 'هزینه اضافه تیپاکس', amount: 100000 }]);
-  assert.deepEqual(fees('تهران'), [{ label: 'هزینه بسته‌بندی', amount: 150000 }], 'Tehran: its packaging fee, no Tipax extra');
+  assert.deepEqual(fees('کرج', FEES), [{ label: 'هزینه بسته‌بندی', amount: 250000 }, { label: 'هزینه اضافه تیپاکس', amount: 100000 }]);
+  assert.deepEqual(fees('تهران', FEES), [{ label: 'هزینه بسته‌بندی', amount: 150000 }], 'Tehran: its packaging fee, no Tipax extra');
 });
 
 // ---- payment-server pricing --------------------------------------------------------------
 
 test('Karaj: total = products + 250,000 Toman; ZarinPal gets it ×10 in Rial; its own order line', () => {
-  const r = priceCart({ items: CART, products: [gisoo], discountCode: null, city: 'کرج' });
+  const r = priceCart({ packagingFees: FEES, items: CART, products: [gisoo], discountCode: null, city: 'کرج' });
   assert.equal(r.subtotal, 15450000); // products only
   assert.equal(r.total, 15700000);
   assert.equal(tomanToGatewayAmount(r.total), 157000000);
@@ -117,7 +133,7 @@ test('Karaj: total = products + 250,000 Toman; ZarinPal gets it ×10 in Rial; it
 });
 
 test('Tehran: total = products + 150,000 Toman; ZarinPal gets it ×10 in Rial; its own order line', () => {
-  const r = priceCart({ items: CART, products: [gisoo], discountCode: null, city: 'تهران' });
+  const r = priceCart({ packagingFees: FEES, items: CART, products: [gisoo], discountCode: null, city: 'تهران' });
   assert.equal(r.subtotal, 15450000); // products only
   assert.equal(r.total, 15600000);
   assert.equal(tomanToGatewayAmount(r.total), 156000000);
@@ -131,7 +147,7 @@ test('Tehran: total = products + 150,000 Toman; ZarinPal gets it ×10 in Rial; i
 test('every city: total = items + that city\'s fee, and the bank amount is exactly the total ×10', () => {
   for (const [cities, fee] of [[TEHRAN, 150000], [OUTSIDE, 250000]]) {
     for (const city of cities) {
-      const r = priceCart({ items: [{ cartKey: 'gisoo::h120::splain', qty: 2 }], products: [gisoo], discountCode: null, city });
+      const r = priceCart({ packagingFees: FEES, items: [{ cartKey: 'gisoo::h120::splain', qty: 2 }], products: [gisoo], discountCode: null, city });
       const items = r.orderItems.filter((it) => it.product_id != null).reduce((sum, it) => sum + it.unit_price * it.qty, 0);
       const fees = r.orderItems.filter((it) => it.product_id == null);
       assert.deepEqual(fees, [{ product_id: null, name_fa: 'هزینه بسته‌بندی', qty: 1, unit_price: fee }], city);
@@ -144,7 +160,7 @@ test('every city: total = items + that city\'s fee, and the bank amount is exact
 
 test('the free-shipping threshold never waives the fee — in Tehran either', () => {
   for (const [city, fee] of [['اصفهان', 250000], ['تهران', 150000]]) {
-    const r = priceCart({ items: [{ cartKey: 'gisoo::h140::sembroidered', qty: 3 }], products: [gisoo], discountCode: null, city });
+    const r = priceCart({ packagingFees: FEES, items: [{ cartKey: 'gisoo::h140::sembroidered', qty: 3 }], products: [gisoo], discountCode: null, city });
     assert.ok(r.subtotal > FREE_SHIP_OVER, city);
     assert.equal(r.total, 3 * 15450000 + fee, city);
   }
@@ -162,7 +178,7 @@ test('a client-sent fee is ignored: it is not even read from the body', () => {
     });
     assert.equal(v.error, undefined);
     assert.ok(!('packaging_fee' in v.value) && !('fees' in v.value));
-    assert.equal(priceCart({ items: v.value.items, products: [gisoo], discountCode: null, city: v.value.city }).total, expected);
+    assert.equal(priceCart({ packagingFees: FEES, items: v.value.items, products: [gisoo], discountCode: null, city: v.value.city }).total, expected);
   }
 });
 
@@ -180,6 +196,7 @@ for (const [city, rial, total, line] of [['کرج', 157000000, 15700000, FEE_LIN
       db: {
         fetchProductsBySlugs: async () => [gisoo],
         fetchActiveCampaigns: async () => [],
+        fetchPackagingFees: async () => FEES,
         nextOrderCode: async () => 'GH-1020',
         createOrder: async (o, items) => (orders.push({ ...o, items }), { id: 'o1', code: o.code }),
         setAuthority: async () => {},
@@ -225,7 +242,7 @@ function storefront(city) {
     'return { totals, feeRowsHtml, refreshSummaryTotals };',
   ].join('\n');
   const fns = new Function(
-    'state', 'cartLineData', 'DISCOUNT_CODES', 'SHIPPING', 'FREE_SHIP_OVER', 'FA', 'esc', '$$',
+    'state', 'cartLineData', 'DISCOUNT_CODES', 'SHIPPING', 'FREE_SHIP_OVER', 'FA', 'esc', '$$', 'PACKAGING_FEES',
     code
   )(
     state,
@@ -235,7 +252,8 @@ function storefront(city) {
     3000000,
     (s) => String(s).replace(/[0-9]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]),
     (s) => String(s),
-    (sel) => (sel === '[data-sum="fees"]' ? nodes.fees : sel === '[data-sum="total"]' ? nodes.total : [])
+    (sel) => (sel === '[data-sum="fees"]' ? nodes.fees : sel === '[data-sum="total"]' ? nodes.total : []),
+    FEES
   );
   return { ...fns, state, nodes };
 }

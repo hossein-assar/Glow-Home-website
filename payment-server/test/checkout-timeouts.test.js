@@ -49,6 +49,7 @@ async function start({ db: dbOver = {}, zp: zpOver = {}, timeouts = FAST } = {})
   const db = {
     async fetchProductsBySlugs(slugs) { calls.push('fetch_products'); return LIVE.filter((p) => slugs.includes(p.slug)); },
     async fetchActiveCampaigns() { calls.push('fetch_campaigns'); return []; },
+    async fetchPackagingFees() { calls.push('fetch_fees'); return { tehran: 0, other: 0 }; },
     async nextOrderCode() { calls.push('order_code'); return 'GH-1016'; },
     async createOrder(o, items) { calls.push('create_order'); const row = { id: 'o1', ...o, items }; orders.push(row); return { id: row.id, code: row.code }; },
     async setAuthority(id, a) { calls.push('save_authority'); orders[0].payment_authority = a; },
@@ -96,20 +97,20 @@ async function start({ db: dbOver = {}, zp: zpOver = {}, timeouts = FAST } = {})
 
 // ---- the exact cart ---------------------------------------------------------------
 
-test('the exact production cart (live rows), in Tehran: 194,500,000 Rial of products + the Tehran fee = 196,000,000 Rial, order created, logged', async () => {
+test('the exact production cart (live rows), in Tehran, fees at their launch amount (0): 194,500,000 Rial of products only, no fee line, order created, logged', async () => {
   const s = await start();
   const r = await s.checkout();
   assert.equal(r.status, 200);
   assert.equal(r.json.ok, true);
   assert.equal(r.json.code, 'GH-1016');
-  assert.equal(s.orders[0].total, 15450000 + 4000000 + 150000);
-  assert.equal(s.orders[0].payment_amount_rial, 196000000);
-  assert.equal(s.zarinpal.last.amount, 196000000);
+  assert.equal(s.orders[0].total, 15450000 + 4000000);
+  assert.equal(s.orders[0].payment_amount_rial, 194500000);
+  assert.equal(s.zarinpal.last.amount, 194500000);
   assert.deepEqual(s.orders[0].items.map((i) => [i.name_fa, i.unit_price]), [
     ['گیسو (140 سانتی‌متر) — شید گلدوزی', 15450000],
     ['شید گلدوزی مهتاب (50 سانتی‌متر)', 4000000],
-    ['هزینه بسته‌بندی', 150000],
   ]);
+  assert.deepEqual(s.calls.filter((c) => c.startsWith('fetch_')), ['fetch_products', 'fetch_campaigns', 'fetch_fees']);
   assert.deepEqual(s.event('checkout.received'), [{ items: ['gisoo::h140::sembroidered', 'shade-embroidered-cylinder::h50'] }]);
   assert.equal(s.event('checkout.created').length, 1);
   assert.deepEqual(s.event('checkout.failed'), []);
@@ -125,7 +126,7 @@ test('each line of that cart alone, and «مهتاب» at its base size', async 
     const s = await start();
     const r = await s.checkout(items);
     assert.equal(r.status, 200, JSON.stringify(items));
-    assert.equal(s.orders[0].total, total + 150000, 'products + the Tehran packaging fee');
+    assert.equal(s.orders[0].total, total, 'products only: the packaging fee is 0');
   }
 });
 
@@ -138,8 +139,8 @@ test('checkout logs never contain the customer name, phone or address', async ()
 
 // ---- hanging / failing outbound calls ---------------------------------------------
 
-for (const step of ['fetch_products', 'order_code', 'create_order', 'save_authority']) {
-  const method = { fetch_products: 'fetchProductsBySlugs', order_code: 'nextOrderCode', create_order: 'createOrder', save_authority: 'setAuthority' }[step];
+for (const step of ['fetch_products', 'fetch_fees', 'order_code', 'create_order', 'save_authority']) {
+  const method = { fetch_products: 'fetchProductsBySlugs', fetch_fees: 'fetchPackagingFees', order_code: 'nextOrderCode', create_order: 'createOrder', save_authority: 'setAuthority' }[step];
   test(`a hanging Supabase call (${step}) → 502 Persian error within the step limit, logged with the step`, async () => {
     const s = await start({ db: { [method]: never } });
     const r = await s.checkout();

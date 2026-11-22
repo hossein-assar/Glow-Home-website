@@ -8,8 +8,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
-import { SHADE_TYPES, TEHRAN_PACKAGING_FEE_TOMAN, priceCart, shadeTypesOf, validateCheckoutBody } from '../src/pricing.js';
+import { SHADE_TYPES,  priceCart, shadeTypesOf, validateCheckoutBody } from '../src/pricing.js';
 import { paidOrderHtml } from '../src/email.js';
+
+// The packaging amounts come from shop_settings (the admin «تنظیمات» tab,
+// both 0 at launch); these tests price with a set amount so the fee line
+// and its place in the total stay checked.
+const FEES = { tehran: 150000, other: 250000 };
+const TEHRAN_PACKAGING_FEE_TOMAN = FEES.tehran;
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const appJs = read('../../app.js');
@@ -72,7 +78,7 @@ const ROSHA = {
   variants: [{ height: 45, price: 5200000, shades: { plain: 5200000, k7f3q2a: 5900000, kx91mzq: 7400000 } }],
 };
 
-const price = (cartKey, products, qty = 1) => priceCart({ items: [{ cartKey, qty }], products, discountCode: null, city: 'تهران' });
+const price = (cartKey, products, qty = 1) => priceCart({ packagingFees: FEES, items: [{ cartKey, qty }], products, discountCode: null, city: 'تهران' });
 
 // ---- the migration ---------------------------------------------------------------
 
