@@ -2,6 +2,89 @@
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8">
+<script>
+/* Load fallback. app.js draws the whole page; if it hasn't drawn after
+   WAIT_MS, or a script fails first (an error, an unhandled rejection, a
+   <script src> that doesn't load), this puts a message with a reload button
+   and the shop's message links inside #app. app.js's first render() replaces
+   #app's contents, and the observer below removes it in any case, so it goes
+   as soon as the app draws. Self-contained on purpose: ES5, inline styles
+   (with the styles.css tokens as fallbacks), no external file, sends nothing
+   anywhere. It sits right after <meta charset> so the charset stays in the
+   first 1024 bytes. The links are COPY.instagramUrl, messageOnlyWhatsAppHref()
+   and telegramHref() from data.js/app.js — load-fallback.test.js fails if
+   they differ. The WhatsApp number is only in the href, never shown. */
+(function () {
+  var WAIT_MS = 10000;
+  var MESSAGE = 'بارگذاری سایت کامل نشد. لطفاً صفحه را دوباره باز کنید یا از طریق مرورگر سافاری/کروم وارد شوید.';
+  var LINKS = [
+    ['اینستاگرام', 'https://www.instagram.com/glow.home__?stkn=MXViNXFlZHN5aXAyNg=='],
+    ['واتس‌اپ', 'https://wa.me/989353431782'],
+    ['تلگرام', 'https://t.me/glow_home_support']
+  ];
+  var shown = false;
+
+  function drawn() {
+    return !!document.querySelector('#app > header');
+  }
+
+  function show() {
+    if (shown || drawn()) return;
+    var app = document.getElementById('app');
+    if (!app) {
+      // Failed before <body> was parsed: show once it is.
+      document.addEventListener('DOMContentLoaded', show);
+      return;
+    }
+    shown = true;
+    var box = document.createElement('div');
+    box.id = 'load-fallback';
+    box.setAttribute('role', 'alert');
+    box.style.cssText = 'max-width:520px;margin:48px auto 0;padding:24px 20px;text-align:center;' +
+      'font-family:var(--font-body,system-ui,sans-serif);color:var(--color-text,#161514);line-height:1.9';
+    var p = document.createElement('p');
+    p.style.cssText = 'margin:0 0 18px;font-size:16px';
+    p.appendChild(document.createTextNode(MESSAGE));
+    box.appendChild(p);
+    var retry = document.createElement('button');
+    retry.type = 'button';
+    retry.appendChild(document.createTextNode('تلاش دوباره'));
+    retry.style.cssText = 'font:inherit;font-size:16px;padding:10px 28px;border:0;border-radius:999px;cursor:pointer;' +
+      'background:var(--color-text,#161514);color:var(--color-bg,#f5f0e6)';
+    retry.onclick = function () { location.reload(); };
+    box.appendChild(retry);
+    var links = document.createElement('p');
+    links.style.cssText = 'margin:20px 0 0;font-size:15px';
+    for (var i = 0; i < LINKS.length; i++) {
+      var a = document.createElement('a');
+      a.href = LINKS[i][1];
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.style.cssText = 'color:inherit;margin:0 10px';
+      a.appendChild(document.createTextNode(LINKS[i][0]));
+      links.appendChild(a);
+    }
+    box.appendChild(links);
+    app.insertBefore(box, app.firstChild);
+    if (window.MutationObserver) {
+      var watch = new MutationObserver(function () {
+        if (drawn() && box.parentNode) box.parentNode.removeChild(box);
+        if (!box.parentNode) watch.disconnect();
+      });
+      watch.observe(app, { childList: true });
+    }
+  }
+
+  setTimeout(show, WAIT_MS);
+  // Capture phase: a <script src> that fails to load fires 'error' on the
+  // element without bubbling. Images (the eNamad badge) are left alone.
+  window.addEventListener('error', function (e) {
+    var t = e && e.target;
+    if (!t || t === window || t.tagName === 'SCRIPT') show();
+  }, true);
+  window.addEventListener('unhandledrejection', show);
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Glow Home — لوازم دست‌ساز خانه</title>
 <meta name="description" content="آباژور سفالی، شمع موم نارگیل و دکور دست‌ساز. ساخت استودیو، ارسال به سراسر ایران.">

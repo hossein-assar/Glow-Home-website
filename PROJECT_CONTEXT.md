@@ -73,9 +73,11 @@ decisions from code alone — read this before making structural changes.
     still in git history and earlier deploys; that can't be undone
     without rewriting pushed history.
   - `whatsapp-number.test.js` fails if the WhatsApp number (read from
-    `data.js`) is written anywhere but its `contactWhatsapp` line, in any
-    digit form; `card-to-card.test.js` checks it is never rendered as
-    digits or in a `tel:` link — only inside `wa.me` links.
+    `data.js`) is written anywhere but its `contactWhatsapp` line, admin.js
+    `SHOP_SENDER_PHONE` and the `wa.me` href of index.html's load fallback
+    (see "Load fallback" under Known gotchas), in any digit form;
+    `card-to-card.test.js` checks it is never rendered as digits or in a
+    `tel:` link — only inside `wa.me` links.
   Nothing a customer sees says to call («تماس بگیرید») — it says «از طریق
   واتساپ، تلگرام یا اینستاگرام به ما پیام بدهید» (WhatsApp first):
   `CARD_TO_CARD_MSG`, `ONLINE_OFF_MSG`, the failed-payment page, the
@@ -390,7 +392,9 @@ decisions from code alone — read this before making structural changes.
   its spaced form comes from `phoneDisplay()`, never typed. **This print is
   the one place the WhatsApp number appears as digits**; the storefront only
   links to it, and `whatsapp-number.test.js` allows the number in exactly
-  two lines: data.js `contactWhatsapp` and admin.js `SHOP_SENDER_PHONE`.
+  three lines: data.js `contactWhatsapp`, admin.js `SHOP_SENDER_PHONE` and
+  index.html's load-fallback `wa.me` href (a link labelled «واتس‌اپ», never
+  the digits).
   Every order value is escaped. Never printed: the card number, and any
   phone number but the customer's and the sender's (never the old one).
   **Two watermarks:** the storefront's line-art daffodil, the same file
@@ -623,6 +627,46 @@ the base size. The storefront drops any cart line it can't price —
   `aria-current` and the open classes on the existing nodes after each
   render, and opening/closing never calls `render()`.
   `test/storefront-nav.test.js` guards this.
+
+- **Load fallback and old WebViews (2026-11)**: some visitors (Instagram's
+  in-app browser on an iPhone, usually through a VPN since Instagram is
+  filtered) saw only the beige page and the eNamad badge: app.js had not
+  run yet (a stalled download), and nothing said so. Not reproduced on a
+  real device; blocking app.js in Chrome gives exactly that screen.
+  - **The fallback** is the inline ES5 `<script>` right after `<meta
+    charset>` in index.html. If `#app > header` doesn't exist 10 s after the
+    page starts, or a script fails first (runtime error, unhandled
+    rejection, a `<script src>` that doesn't load — not image errors), it
+    puts «بارگذاری سایت کامل نشد…», «تلاش دوباره» (reload) and Instagram /
+    WhatsApp / Telegram links first in `#app`. app.js's first `render()`
+    replaces `#app` and a MutationObserver removes it anyway, so it goes the
+    moment the app draws. It must stay self-contained — no external file,
+    no app.js/data.js, inline styles, sends nothing. Its three links are
+    copies of `COPY.instagramUrl`, `messageOnlyWhatsAppHref()` and
+    `telegramHref()`: change data.js and `load-fallback.test.js` fails until
+    index.html matches.
+  - **No API an old WebView lacks.** `Object.hasOwn` (Safari/iOS 15.4,
+    Chrome 93) left shade product pages on «در حال بارگذاری محصولات…»
+    forever on older phones; it is now `Object.prototype.hasOwnProperty.call`
+    everywhere (also api/orders.js and payment-server/src/pricing.js, to
+    keep the shared copies identical). `test/browser-compat.test.js` (plain
+    Node, in `npm test`) fails on `Object.hasOwn`, `.at(`, `structuredClone`,
+    `replaceAll`, `findLast*`, `toSorted`/`toReversed`/`toSpliced` and regex
+    lookbehind in any browser file or inline script.
+  - **Syntax scan (manual, not in npm test** — it needs esbuild and the VPS
+    runs `npm test` without `npm install`): from the repo root,
+    `node payment-server/scripts/compat-scan.mjs`. It fetches esbuild via
+    npx and fails if any browser file needs rewriting for `safari14` or
+    `chrome80` (optional chaining counted as supported). Run it after
+    adding new syntax; it was clean on 2026-11-27.
+  - **eNamad**: trustseal.enamad.ir can hang 30 s+ from a foreign IP (a
+    VPN). It never blocks drawing, but an eager image holds the page's
+    `load` event — the progress bar that never finishes. The footer copy is
+    `loading='lazy'`; the static copy in index.html stays for crawlers.
+  - **Caching stays `max-age=0, must-revalidate`** for html/js/css: Vercel
+    answers the revalidation with 304 and no body, so a repeat visit doesn't
+    download app.js again. `stale-while-revalidate` would serve an old
+    app.js once after every deploy — don't.
 
 ## Not yet built
 

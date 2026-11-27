@@ -139,7 +139,7 @@ function shadeTypesOf(p) {
   }
   const variants = Array.isArray(p.variants) ? p.variants : [];
   return Object.keys(SHADE_TYPES)
-    .filter((k) => variants.some((v) => v && v.shades && typeof v.shades === 'object' && Object.hasOwn(v.shades, k)))
+    .filter((k) => variants.some((v) => v && v.shades && typeof v.shades === 'object' && Object.prototype.hasOwnProperty.call(v.shades, k)))
     .map((k) => ({ key: k, name_fa: SHADE_TYPES[k], name_en: '', in_stock: true }));
 }
 
@@ -222,7 +222,7 @@ function shadeFormToSave({ sizes, shades, baseHeight }) {
  * prices still work through the fallback, a new or renamed shade would not. */
 function shadesNeedMigration(row, shade_types) {
   if (row && 'shade_types' in row) return false;
-  return !shade_types.every((t) => Object.hasOwn(SHADE_TYPES, t.key) && t.name_fa === SHADE_TYPES[t.key] && t.in_stock && !t.name_en);
+  return !shade_types.every((t) => Object.prototype.hasOwnProperty.call(SHADE_TYPES, t.key) && t.name_fa === SHADE_TYPES[t.key] && t.in_stock && !t.name_en);
 }
 
 /* ---- Price inputs --------------------------------------------------------
@@ -970,7 +970,7 @@ function shadeModelOf(p) {
   const sizes = (Array.isArray(p.variants) ? p.variants : []).filter((v) => v && v.shades && typeof v.shades === 'object');
   return {
     sizes: sizes.map((v) => String(v.height)),
-    shades: shadeTypesOf(p).map((t) => ({ ...t, prices: sizes.map((v) => (Object.hasOwn(v.shades, t.key) ? v.shades[t.key] : '')) })),
+    shades: shadeTypesOf(p).map((t) => ({ ...t, prices: sizes.map((v) => (Object.prototype.hasOwnProperty.call(v.shades, t.key) ? v.shades[t.key] : '')) })),
   };
 }
 
@@ -2098,7 +2098,7 @@ function campaignFormToSave(f) {
     return { error: `درصد تخفیف باید عددی صحیح از ۱ تا ${faNum(DISCOUNT_MAX_PERCENT)} باشد.` };
   }
   if (!DISCOUNT_SCOPES.includes(f.scope)) return { error: 'مشخص کنید تخفیف روی چه محصولاتی اعمال شود.' };
-  const collections = [...new Set((f.collections || []).filter((k) => Object.hasOwn(COLLECTION_LABEL, k)))];
+  const collections = [...new Set((f.collections || []).filter((k) => Object.prototype.hasOwnProperty.call(COLLECTION_LABEL, k)))];
   const slugs = [...new Set((f.productSlugs || []).map((s) => String(s).trim()).filter(Boolean))];
   if (f.scope === 'collections' && !collections.length) return { error: 'دست‌کم یک دسته را انتخاب کنید.' };
   if (f.scope === 'products' && !slugs.length) return { error: 'دست‌کم یک محصول را انتخاب کنید.' };

@@ -565,13 +565,13 @@ function shadeTypesOf(p) {
   }
   const variants = Array.isArray(p.variants) ? p.variants : [];
   return Object.keys(SHADE_TYPES)
-    .filter((k) => variants.some((v) => v && v.shades && typeof v.shades === 'object' && Object.hasOwn(v.shades, k)))
+    .filter((k) => variants.some((v) => v && v.shades && typeof v.shades === 'object' && Object.prototype.hasOwnProperty.call(v.shades, k)))
     .map((k) => ({ key: k, name_fa: SHADE_TYPES[k], name_en: '', in_stock: true }));
 }
 
 /** The shades a size offers, in display order (available or not). */
 function sizeShadesOf(p, variant) {
-  return variant && variant.shades ? shadeTypesOf(p).filter((t) => Object.hasOwn(variant.shades, t.key)) : [];
+  return variant && variant.shades ? shadeTypesOf(p).filter((t) => Object.prototype.hasOwnProperty.call(variant.shades, t.key)) : [];
 }
 
 /** The size's first available shade key, or null when none is available. */
@@ -604,7 +604,7 @@ function withBaseSize(variants, baseHeight, basePrice) {
 function shadeOption(p, height, shade) {
   const v = p.variants.find((x) => x && x.shades && x.height === height);
   const type = shade == null ? null : shadeTypesOf(p).find((t) => t.key === shade);
-  if (!v || !type || !Object.hasOwn(v.shades, shade)) return null;
+  if (!v || !type || !Object.prototype.hasOwnProperty.call(v.shades, shade)) return null;
   return { variant: v, price: Number(v.shades[shade]), type };
 }
 
@@ -1133,8 +1133,11 @@ function footer() {
           <div>
             <img class="footer-logo" src="images/logo-full-light.png" alt="Glow Home Decor">
             <p class="footer-blurb">${esc(COPY.footerBlurb)}</p>
+            <!-- Lazy: trustseal.enamad.ir can hang for 30 s+ (e.g. through a VPN),
+                 and an eager image keeps the page's load event — the browser's
+                 progress bar — waiting. Below the fold, so lazy defers it. -->
             <div class="footer-trust">
-              <a referrerpolicy='origin' target='_blank' href='https://trustseal.enamad.ir/?id=7848422&Code=UQNHki85HXENaGvJul3U4Uo9hp3sI29G'><img referrerpolicy='origin' src='https://trustseal.enamad.ir/logo.aspx?id=7848422&Code=UQNHki85HXENaGvJul3U4Uo9hp3sI29G' alt='' style='cursor:pointer' code='UQNHki85HXENaGvJul3U4Uo9hp3sI29G'></a>
+              <a referrerpolicy='origin' target='_blank' href='https://trustseal.enamad.ir/?id=7848422&Code=UQNHki85HXENaGvJul3U4Uo9hp3sI29G'><img referrerpolicy='origin' loading='lazy' decoding='async' src='https://trustseal.enamad.ir/logo.aspx?id=7848422&Code=UQNHki85HXENaGvJul3U4Uo9hp3sI29G' alt='' style='cursor:pointer' code='UQNHki85HXENaGvJul3U4Uo9hp3sI29G'></a>
             </div>
           </div>
           <div>
@@ -1527,7 +1530,7 @@ function screenProduct() {
   const effectiveShade = effectiveShadeType ? effectiveShadeType.key : null;
   // List price of a size (and shade); shown through saleOf() everywhere.
   const shadeListPrice = (v, shade) =>
-    hasShades && v.shades && shade != null && Object.hasOwn(v.shades, shade) ? Number(v.shades[shade]) : v.price;
+    hasShades && v.shades && shade != null && Object.prototype.hasOwnProperty.call(v.shades, shade) ? Number(v.shades[shade]) : v.price;
   const shadePrice = (v, shade) => saleOf(p, shadeListPrice(v, shade)).price;
   const effectiveSale = saleOf(p, effectiveVariant ? shadeListPrice(effectiveVariant, effectiveShade) : p.listPrice ?? p.price);
   const effectivePrice = effectiveSale.price;
@@ -2761,7 +2764,7 @@ const ACTIONS = {
   'apply-code': () => {
     syncForm();
     const key = state.code.trim().toUpperCase();
-    if (Object.hasOwn(DISCOUNT_CODES, key)) {
+    if (Object.prototype.hasOwnProperty.call(DISCOUNT_CODES, key)) {
       state.appliedCode = key;
       state.codeMsg = 'کد ' + key + ' اعمال شد: ' + FA(Math.round(DISCOUNT_CODES[key] * 100)) + '٪ تخفیف';
     } else {

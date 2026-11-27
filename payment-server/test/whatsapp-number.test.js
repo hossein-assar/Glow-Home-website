@@ -1,11 +1,18 @@
 // The shop's WhatsApp number (messages only) is written in one place for
 // the site, COPY.contactWhatsapp in data.js; app.js builds the wa.me links
-// from it. The one other copy allowed is admin/admin.js's SHOP_SENDER_PHONE
-// (the sender on the printed parcel label — admin.js can't load data.js;
-// admin-orders.test.js keeps the two equal). Fails if it is copied anywhere
-// else in the repo — in any digit form, with or without the 0 / +98 — so it
-// can't end up as visible digits or in a tel: link on the site by hand. The
-// number is read from data.js, never written here.
+// from it. Two other copies are allowed, on purpose:
+//  - admin/admin.js's SHOP_SENDER_PHONE (the sender on the printed parcel
+//    label — admin.js can't load data.js; admin-orders.test.js keeps the
+//    two equal);
+//  - index.html's load fallback (the inline script shown when app.js hasn't
+//    drawn the page — it must not depend on data.js), and there ONLY inside
+//    its https://wa.me/ href: the link's visible label is «واتس‌اپ», never
+//    the number. load-fallback.test.js keeps the href equal to app.js's
+//    messageOnlyWhatsAppHref() and checks the fallback shows no digits.
+// Fails if it is copied anywhere else in the repo — in any digit form, with
+// or without the 0 / +98 — so it can't end up as visible digits or in a tel:
+// link on the site by hand. The number is read from data.js, never written
+// here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -39,7 +46,7 @@ test('COPY.contactWhatsapp is an Iranian mobile; COPY.contactPhone stays empty',
   assert.equal(COPY.contactPhone, '');
 });
 
-test('the WhatsApp number is written only in data.js (contactWhatsapp) and admin.js (SHOP_SENDER_PHONE), in any digit form', () => {
+test('the WhatsApp number is written only in data.js (contactWhatsapp), admin.js (SHOP_SENDER_PHONE) and index.html (the fallback\'s wa.me href), in any digit form', () => {
   const hits = [];
   for (const file of textFiles(ROOT)) {
     readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
@@ -47,7 +54,11 @@ test('the WhatsApp number is written only in data.js (contactWhatsapp) and admin
     });
   }
   hits.sort();
-  assert.equal(hits.length, 2, hits.join('\n'));
+  assert.equal(hits.length, 3, hits.join('\n'));
   assert.match(hits[0], /^admin\/admin\.js:\d+: const SHOP_SENDER_PHONE = '[^']*';$/);
   assert.match(hits[1], /^data\.js:\d+: contactWhatsapp: '[^']*',$/);
+  // index.html: only as the fallback's [label, href] pair, the href a bare
+  // wa.me link — and with that href taken out, the number is gone.
+  assert.match(hits[2], /^index\.html:\d+: \['واتس‌اپ', 'https:\/\/wa\.me\/[0-9]+'\],?$/);
+  assert.doesNotMatch(hits[2].replace(/'https:\/\/wa\.me\/[0-9]+'/, "''"), NUMBER_RE);
 });

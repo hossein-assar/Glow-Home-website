@@ -223,14 +223,14 @@ function shadeTypesOf(p) {
   }
   const variants = Array.isArray(p.variants) ? p.variants : [];
   return Object.keys(SHADE_TYPES)
-    .filter((k) => variants.some((v) => v && v.shades && typeof v.shades === 'object' && Object.hasOwn(v.shades, k)))
+    .filter((k) => variants.some((v) => v && v.shades && typeof v.shades === 'object' && Object.prototype.hasOwnProperty.call(v.shades, k)))
     .map((k) => ({ key: k, name_fa: SHADE_TYPES[k], name_en: '', in_stock: true }));
 }
 
 function shadeLine(p, height, shade) {
   const v = height == null ? null : p.variants.find((x) => x && x.shades && x.height === height);
   const type = shade == null ? null : shadeTypesOf(p).find((t) => t.key === shade);
-  if (!v || !type || !Object.hasOwn(v.shades, shade)) {
+  if (!v || !type || !Object.prototype.hasOwnProperty.call(v.shades, shade)) {
     return { error: `اندازه یا نوع شید «${p.name_fa}» در سبد شما دیگر معتبر نیست. لطفاً آن را از سبد حذف کنید و دوباره انتخاب کنید.` };
   }
   if (!type.in_stock) return { error: `«${p.name_fa}» با «${type.name_fa}» فعلاً موجود نیست. لطفاً شید دیگری انتخاب کنید.` };
