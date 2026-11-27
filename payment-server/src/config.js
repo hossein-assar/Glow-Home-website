@@ -104,4 +104,6 @@ export function startupLogFields(config) {
 }
 
 // Fixed, not configurable — the storefront only ever lives on these.
-export const ALLOWED_ORIGINS = ['https://glow-home.ir', 'https://www.glow-home.ir'];
+// shop.glow-home.ir is the VPS staging copy (deploy/RUNBOOK.md); remove it
+// after the switch (RUNBOOK step 12).
+export const ALLOWED_ORIGINS = ['https://glow-home.ir', 'https://www.glow-home.ir', 'https://shop.glow-home.ir'];

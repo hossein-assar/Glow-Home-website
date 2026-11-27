@@ -1,0 +1,18 @@
+# What deploy/deploy-shop.sh publishes to /var/www/glow-shop: the static
+# storefront and admin, nothing else (never .git, payment-server/, api/,
+# supabase/, deploy/ or docs). One path per line, relative to the repo root;
+# a directory takes everything committed in it. nginx (glow-shop-locations.conf)
+# serves only some file types even from these. deploy-shop.test.js checks
+# that every file the pages reference is here.
+index.html
+admin/index.html
+admin/admin.js
+app.js
+data.js
+styles.css
+supabase-config.js
+favicon.png
+38596880.txt
+vendor
+fonts
+images

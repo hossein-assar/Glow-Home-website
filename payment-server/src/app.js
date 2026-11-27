@@ -1,7 +1,10 @@
-// Express app: /health, POST /api/checkout, GET /api/verify.
+// Express app: /health, POST /api/checkout, GET /api/verify, and
+// /api/pay-callback (ZarinPal's return, once glow-home.ir is served from
+// this VPS — see below).
 // Dependencies are injected (createApp({ config, db, zarinpal, notifyPaid }))
 // so tests can run the real routes against fakes.
 
+import { createRequire } from 'node:module';
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -10,6 +13,11 @@ import rateLimit from 'express-rate-limit';
 import { ALLOWED_ORIGINS, tomanToGatewayAmount } from './config.js';
 import { LIMITS, parseCartKey, priceCart, validateCheckoutBody } from './pricing.js';
 import { MAX_GATEWAY_AMOUNT, ZarinpalError, describeCode } from './zarinpal.js';
+
+// The very handler Vercel runs for https://glow-home.ir/api/pay-callback
+// (api/pay-callback.js in this repo; the VPS checkout has it). One copy of
+// the code, tested in pay-callback.test.js.
+const payCallback = createRequire(import.meta.url)('../../api/pay-callback.js');
 
 // One JSON line per event. Callers only pass non-secret fields — never the
 // merchant id, the service-role key, or customer phone/address.
@@ -417,6 +425,15 @@ export function createApp({ config, db, zarinpal, notifyPaid = () => {}, logger 
       return back(order.code, 'failed');
     }
   });
+
+  // ---- /api/pay-callback ------------------------------------------------------
+  // ZarinPal only accepts a callback on the shop's registered domain, so its
+  // callback_url is https://glow-home.ir/api/pay-callback. While glow-home.ir
+  // points to Vercel, Vercel's function answers it. Once it points to this
+  // VPS, nginx (deploy/nginx/glow-shop-locations.conf) sends it here and the
+  // same handler answers: 303 to /api/verify, or 400 / 405. So the return
+  // from the gateway works either way and never depends on Vercel.
+  app.all('/api/pay-callback', (req, res) => payCallback(req, res));
 
   // ---- Fallbacks ------------------------------------------------------------
   app.use((req, res) => res.status(404).json({ ok: false, error: 'Not found' }));

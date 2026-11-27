@@ -7,6 +7,9 @@ decisions from code alone — read this before making structural changes.
 
 ## Stack
 
+- **Hosting (moving, 2026-11)**: the storefront is on Vercel and is being
+  moved to the Iranian VPS (nginx), with Vercel kept as an instant rollback.
+  See "Serving from the VPS" below and `deploy/RUNBOOK.md`.
 - **Front end**: plain HTML/CSS/JS, no framework, no build step. `index.html`
   loads `data.js` (fallback catalog + copy) then `app.js` (all screens/logic)
   then fetches the real catalog from Supabase and re-renders.
@@ -418,6 +421,59 @@ decisions from code alone — read this before making structural changes.
   Up to 8 items fit one page (with no customer note; with a note, 7 — at 8
   only the footer moves to page 2); rows don't split, longer orders
   continue on a second page. Tests: `admin-orders.test.js`.
+
+## Serving from the VPS (in progress, 2026-11)
+
+Some Iranian networks drop or throttle connections to Vercel
+(`net::ERR_HTTP2_PING_FAILED`; works with a VPN), so glow-home.ir is moving
+to the VPS that runs the payment server. Everything is in `deploy/`; the
+step list (each step with its test, the rollback and the risks) is
+`deploy/RUNBOOK.md`. In short:
+
+- **nginx serves a whitelist, never the checkout.** `deploy/deploy-shop.sh`
+  publishes the paths in `deploy/shop-files.txt` from HEAD (`git archive`)
+  to `/var/www/glow-shop/releases/<sha>`, switching a `current` symlink;
+  `--to <sha>` rolls back in seconds. The checkout holds `.git` and
+  `payment-server/.env`, so it is never the web root. New static files the
+  pages need must be added to `shop-files.txt`; `deploy-shop.test.js` fails
+  otherwise.
+- **The nginx config replicates Vercel** (clean URLs, 308s, 404s, cache
+  headers, HSTS) — `deploy/nginx/*.conf`, checked by
+  `payment-server/test/deploy-shop.test.js` (it parses the config and
+  applies nginx's location rules; `nginx -t` on the VPS is the syntax check).
+- **/sb goes through a relay**, `relay.glow-home.ir`: the same Vercel
+  project under its own name (vercel.json marks it noindex). The VPS can't
+  use supabase.co directly (writes hang). The payment server's
+  `SUPABASE_URL` moves there too, so nothing depends on where the apex
+  points. Anonymous catalog reads and public photos are cached on the VPS
+  as a stale-if-error copy; never auth, writes or a logged-in admin.
+- **Vercel's firewall** challenged this Mac's IP (403,
+  `x-vercel-mitigated: challenge`) after a burst of requests that included
+  `/.env` and `/.git` probes. Behind the relay all customer `/sb` traffic
+  comes from the VPS IP, so the runbook adds a Vercel firewall bypass for it,
+  and `deploy/check-shop.sh` reports that header. Run check-shop against
+  Vercel with `--skip-forbidden`.
+- **ZarinPal's return** (`glow-home.ir/api/pay-callback`) is answered by
+  Vercel's function or, on the VPS, by the payment server running the same
+  file (`GET /api/pay-callback`), so the switch and its rollback need no
+  payment change. `/api/contact` and `/api/track-order` stay Vercel
+  functions, reached through the relay. Vercel then sees the VPS as the
+  client, so contact's per-IP limit becomes shop-wide (follow-up: move both
+  into the payment server).
+- **Shop and payments share one VPS** after the switch: one outage takes
+  both down (before, the shop stayed up on Vercel). An external uptime check
+  on `https://pay.glow-home.ir/health` is recommended **before** the switch
+  (RUNBOOK step 8b), and on `https://glow-home.ir/` after it.
+- **Staging** is `shop.glow-home.ir`; the payment server and `api/contact.js`
+  accept that origin until RUNBOOK step 12 removes it.
+- **Certificates** use Cloudflare DNS-01 (the zone is on Cloudflare,
+  DNS only, grey cloud). If the VPS can't reach Cloudflare's API
+  (`deploy/check-cloudflare-api.sh`), they are issued and renewed on the Mac
+  (`deploy/certs-from-mac.sh`) and copied over ssh. nginx reads them from
+  `/etc/nginx/ssl/glow/{shop,apex}/` either way.
+- **Not on Vercel any more:** `.vercelignore` now also excludes `supabase/`,
+  `PROJECT_CONTEXT.md` and `deploy/`. Vercel had served the first two
+  publicly. Checked: they held no keys, passwords or tokens.
 
 ## Catalog data model (products table)
 

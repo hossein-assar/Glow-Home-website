@@ -39,6 +39,13 @@ registered domain (`glow-home.ir`). Any other host is rejected with «دسترس
   303 to the fixed URL `https://pay.glow-home.ir/api/verify?Authority=…&Status=…`.
   Bad input gets 400, and methods other than GET get 405.
 
+Once glow-home.ir is served from this VPS (`deploy/RUNBOOK.md`), nginx
+sends `glow-home.ir/api/pay-callback` to this server instead, and
+`GET /api/pay-callback` runs the very same handler (`../api/pay-callback.js`,
+loaded with `createRequire`): same answers, and the gateway's return no
+longer depends on Vercel. It exists on both sides, so the DNS switch and its
+rollback need no change here (`test/pay-callback-route.test.js`).
+
 The full chain is: ZarinPal → `glow-home.ir/api/pay-callback` →
 `pay.glow-home.ir/api/verify` → `glow-home.ir/#/payment/<code>/<ok|failed>`.
 The verify host is hardcoded in `api/pay-callback.js`. If the payment
@@ -51,7 +58,8 @@ log line (`callback_url`).
 |---|---|
 | `GET /health` | `{ "ok": true }`. Instant, never touches Supabase: for uptime monitors. |
 | `GET /health/deep` | One tiny Supabase read, timed: `{ "ok": true, "supabase": "ok" \| "slow", "ms": … }` (slow from 1.5 s), or 503 `{ "ok": false, "supabase": "failed", "ms": … }` on an error or after 5 s (the reason is in the log, `health.supabase_failed`). For a person checking the route, not for monitors. 10 requests / min / IP. |
-| `POST /api/checkout` | CORS: `https://glow-home.ir`, `https://www.glow-home.ir` only. 16 KB body limit. 10 requests / 10 min / IP. |
+| `POST /api/checkout` | CORS: `https://glow-home.ir`, `https://www.glow-home.ir`, and `https://shop.glow-home.ir` (the VPS staging copy, until RUNBOOK step 12) only. 16 KB body limit. 10 requests / 10 min / IP. |
+| `GET /api/pay-callback` | The same handler as Vercel's `api/pay-callback.js` (303 to `/api/verify`, 400, 405); reached through `glow-home.ir` once that points to this VPS. |
 | `GET /api/verify` | ZarinPal callback. 30 requests / min / IP. Always redirects to the site. |
 
 ### Amount unit
@@ -69,6 +77,11 @@ amount sent is stored in `orders.payment_amount_rial`.
 checkouts stay `pending_payment`; no cleanup job runs.
 
 ### Supabase route: the VPS uses `https://glow-home.ir/sb`
+
+> **Changing (deploy/RUNBOOK.md, step 3):** `SUPABASE_URL=https://relay.glow-home.ir/sb`,
+> the same Vercel rewrites under a hostname of their own, so the route no
+> longer depends on where glow-home.ir points (it moves to this VPS). The
+> previous value stays in `.env.bak2`.
 
 Direct calls from the Iranian VPS to `*.supabase.co` stall: reads came
 back, but writes (`order_code`, saving the Authority) hung until nginx gave
@@ -104,7 +117,7 @@ with the step name.
 
 | Variable | Required | Note |
 |---|---|---|
-| `SUPABASE_URL` | yes | `https://glow-home.ir/sb` on the VPS (see above) |
+| `SUPABASE_URL` | yes | `https://glow-home.ir/sb` on the VPS, `https://relay.glow-home.ir/sb` from RUNBOOK step 3 (see above) |
 | `SUPABASE_SERVICE_ROLE_KEY` | yes | Supabase secret / service_role key |
 | `ZARINPAL_MERCHANT_ID` | yes | 36-character UUID |
 | `ZARINPAL_MODE` | no (default `sandbox`) | `production` when live |

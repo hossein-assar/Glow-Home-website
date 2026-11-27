@@ -1,3 +1,10 @@
 # The payment server runs on the Iranian VPS, not on Vercel. Keep its source
 # out of the static site deployment (it would otherwise be publicly served).
 payment-server/
+
+# Not part of the site. Vercel served these publicly until 2026-11 (no
+# secrets in them, checked): the SQL migrations, the project notes, and the
+# VPS deploy files (nginx config, scripts, runbook).
+supabase/
+PROJECT_CONTEXT.md
+deploy/

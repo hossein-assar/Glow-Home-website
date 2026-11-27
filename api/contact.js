@@ -11,13 +11,15 @@
 // reported back as a generic error instead of pretending it worked.
 //
 // Hardening: POST only, Origin must be exactly https://glow-home.ir
-// (www.glow-home.ir redirects there), a hidden honeypot field, a per-IP rate
+// (www.glow-home.ir redirects there) or https://shop.glow-home.ir (the VPS
+// staging copy, deploy/RUNBOOK.md; removed after the switch, step 12),
+// a hidden honeypot field, a per-IP rate
 // limit, length limits, and every user value is HTML-escaped in the email.
 // Internal details only go to the server log, never to the client.
 
 const { sendShopEmail } = require('./_email');
 
-const ALLOWED_ORIGIN = 'https://glow-home.ir';
+const ALLOWED_ORIGINS = ['https://glow-home.ir', 'https://shop.glow-home.ir'];
 
 const LIMITS = { name: 100, message: 2000, messageMin: 5 };
 
@@ -120,11 +122,11 @@ const SEND_FAILED = 'ارسال پیام با خطا مواجه شد. لطفاً
 module.exports = async (req, res) => {
   res.setHeader('Vary', 'Origin');
   const origin = req.headers.origin;
-  if (origin !== ALLOWED_ORIGIN) {
+  if (!ALLOWED_ORIGINS.includes(origin)) {
     res.status(403).json({ ok: false, error: 'درخواست نامعتبر است.' });
     return;
   }
-  res.setHeader('Access-Control-Allow-Origin', ALLOWED_ORIGIN);
+  res.setHeader('Access-Control-Allow-Origin', origin);
 
   if (req.method === 'OPTIONS') {
     res.setHeader('Access-Control-Allow-Methods', 'POST');

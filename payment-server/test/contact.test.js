@@ -217,3 +217,19 @@ test('the page (app.js) uses the same mobile rule and limits as the server', () 
   assert.ok(src.includes(`const CONTACT_MSG_MIN = ${LIMITS.messageMin};`));
   assert.ok(src.includes(`const CONTACT_MSG_MAX = ${LIMITS.message};`));
 });
+
+test('the VPS staging copy (shop.glow-home.ir) may send too; look-alikes are refused', async () => {
+  const res = await call({ origin: 'https://shop.glow-home.ir', ip: '5.6.7.8' });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.headers['access-control-allow-origin'], 'https://shop.glow-home.ir');
+  assert.equal(sent.length, 1);
+  const pre = await call({ method: 'OPTIONS', origin: 'https://shop.glow-home.ir', ip: '5.6.7.8' });
+  assert.equal(pre.statusCode, 204);
+  assert.equal(pre.headers['access-control-allow-origin'], 'https://shop.glow-home.ir');
+  for (const origin of ['http://shop.glow-home.ir', 'https://shop.glow-home.ir.evil.example', 'https://evil.shop.glow-home.ir']) {
+    const bad = await call({ origin, ip: '5.6.7.9' });
+    assert.equal(bad.statusCode, 403, origin);
+    assert.equal(bad.headers['access-control-allow-origin'], undefined);
+  }
+  assert.equal(sent.length, 1);
+});
